@@ -1,0 +1,17 @@
+{
+  "name": "automation-helper",
+  "version": "1.0.0",
+  "description": "Automation Helper - Personal workflow automation web software powered by the n8n engine with custom Modern Tech branding and logos.",
+  "type": "module",
+  "scripts": {
+    "brand": "node scripts/apply-branding.mjs",
+    "start": "node scripts/start.mjs"
+  },
+  "keywords": [
+    "automation",
+    "workflow",
+    "automation-helper",
+    "self-hosted"
+  ],
+  "license": "MIT"
+}

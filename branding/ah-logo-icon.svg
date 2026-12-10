@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="ah-bg-grad" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7C3AED"/>
+      <stop offset="52%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+    <linearGradient id="ah-node-grad" x1="12" y1="12" x2="52" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E0F2FE"/>
+    </linearGradient>
+    <linearGradient id="ah-spark-grad" x1="30" y1="16" x2="40" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#67E8F9"/>
+      <stop offset="100%" stop-color="#F5F3FF"/>
+    </linearGradient>
+  </defs>
+  <!-- Rounded modern badge -->
+  <rect x="4" y="4" width="56" height="56" rx="16" fill="url(#ah-bg-grad)"/>
+  <rect x="4.75" y="4.75" width="54.5" height="54.5" rx="15.25" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.5"/>
+
+  <!-- Interconnected workflow paths -->
+  <path d="M19 32H28C31.5 32 33 29.5 34.5 26L36 22.5C37 20.5 38.5 19.5 41 19.5H45" stroke="url(#ah-node-grad)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M28 32C31.5 32 33 34.5 34.5 38L36 41.5C37 43.5 38.5 44.5 41 44.5H45" stroke="url(#ah-node-grad)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Left trigger node -->
+  <circle cx="16.5" cy="32" r="5" fill="#FFFFFF"/>
+  <circle cx="16.5" cy="32" r="2.2" fill="#7C3AED"/>
+
+  <!-- Top-right action node -->
+  <circle cx="47.5" cy="19.5" r="4.8" fill="#FFFFFF"/>
+  <circle cx="47.5" cy="19.5" r="2.1" fill="#06B6D4"/>
+
+  <!-- Bottom-right action node -->
+  <circle cx="47.5" cy="44.5" r="4.8" fill="#FFFFFF"/>
+  <circle cx="47.5" cy="44.5" r="2.1" fill="#4F46E5"/>
+
+  <!-- Central AI Spark / Automation Star -->
+  <path d="M31.5 24.5L33.1 29.9L38.5 31.5L33.1 33.1L31.5 38.5L29.9 33.1L24.5 31.5L29.9 29.9L31.5 24.5Z" fill="url(#ah-spark-grad)"/>
+</svg>

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 64" width="260" height="64" fill="none">
+  <defs>
+    <linearGradient id="ah-full-bg" x1="4" y1="4" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7C3AED"/>
+      <stop offset="52%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+    <linearGradient id="ah-full-text" x1="72" y1="16" x2="250" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7C3AED"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="6" width="52" height="52" rx="14" fill="url(#ah-full-bg)"/>
+  <path d="M18 32H26C29 32 30.3 29.8 31.6 26.8L32.9 23.8C33.8 22 35.1 21 37.3 21H41" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round"/>
+  <path d="M26 32C29 32 30.3 34.2 31.6 37.2L32.9 40.2C33.8 42 35.1 43 37.3 43H41" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round"/>
+  <circle cx="16" cy="32" r="4.3" fill="#FFFFFF"/>
+  <circle cx="16" cy="32" r="1.9" fill="#7C3AED"/>
+  <circle cx="43.5" cy="21" r="4.2" fill="#FFFFFF"/>
+  <circle cx="43.5" cy="21" r="1.8" fill="#06B6D4"/>
+  <circle cx="43.5" cy="43" r="4.2" fill="#FFFFFF"/>
+  <circle cx="43.5" cy="43" r="1.8" fill="#4F46E5"/>
+  <path d="M29.2 25.5L30.5 30.2L35.2 31.5L30.5 32.8L29.2 37.5L27.9 32.8L23.2 31.5L27.9 30.2L29.2 25.5Z" fill="#A5F3FC"/>
+  <text x="68" y="31" font-family="Inter, Segoe UI, system-ui, -apple-system, sans-serif" font-size="20" font-weight="800" fill="url(#ah-full-text)" letter-spacing="-0.4">Automation</text>
+  <text x="68" y="51" font-family="Inter, Segoe UI, system-ui, -apple-system, sans-serif" font-size="16" font-weight="600" fill="#64748B" letter-spacing="0.4">HELPER</text>
+</svg>
