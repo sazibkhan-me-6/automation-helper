@@ -1,10 +1,11 @@
-import { executeSingleNode, runWorkflow } from './engine.js';
+import { executeSingleNode, normalizeImportedWorkflow, runWorkflow } from './engine.js';
 import { getNodeDef, NODE_CATALOG, TEMPLATES } from './nodes.js';
 
 const STORAGE_KEYS = {
-	workflows: 'ah_workflows_v1',
-	executions: 'ah_executions_v1',
-	credentials: 'ah_credentials_v1',
+	workflows: 'ah_workflows_v2',
+	executions: 'ah_executions_v2',
+	credentials: 'ah_credentials_v2',
+	variables: 'ah_variables_v2',
 	theme: 'ah_theme_v1',
 };
 
@@ -13,15 +14,19 @@ const state = {
 	currentWorkflowId: null,
 	executions: [],
 	credentials: [],
+	variables: [],
 	nodeRunData: {},
 	selectedNodeId: null,
 	inspectingNodeId: null,
+	undoStack: [],
+	redoStack: [],
 	zoom: 1,
 	panX: 40,
 	panY: 40,
 	isPanning: false,
 	panStart: { x: 0, y: 0 },
 	draggingNode: null,
+	draggingNote: null,
 	connectingFrom: null,
 	tempMouse: { x: 0, y: 0 },
 };
@@ -46,10 +51,53 @@ function currentWorkflow() {
 	return state.workflows.find((w) => w.id === state.currentWorkflowId) || state.workflows[0];
 }
 
+function getVarsMap() {
+	const map = {};
+	for (const v of state.variables) {
+		if (v.key) map[v.key] = v.value;
+	}
+	return map;
+}
+
+function pushUndoSnapshot() {
+	const wf = currentWorkflow();
+	if (!wf) return;
+	state.undoStack.push(JSON.stringify({ nodes: wf.nodes, connections: wf.connections, notes: wf.notes || [] }));
+	if (state.undoStack.length > 35) state.undoStack.shift();
+	state.redoStack = [];
+}
+
+function undo() {
+	if (state.undoStack.length === 0) return toast('Nothing to undo', 'info');
+	const wf = currentWorkflow();
+	state.redoStack.push(JSON.stringify({ nodes: wf.nodes, connections: wf.connections, notes: wf.notes || [] }));
+	const snap = JSON.parse(state.undoStack.pop());
+	wf.nodes = snap.nodes;
+	wf.connections = snap.connections;
+	wf.notes = snap.notes || [];
+	saveToStorage();
+	renderNodes();
+	toast('Undid last change', 'info');
+}
+
+function redo() {
+	if (state.redoStack.length === 0) return toast('Nothing to redo', 'info');
+	const wf = currentWorkflow();
+	state.undoStack.push(JSON.stringify({ nodes: wf.nodes, connections: wf.connections, notes: wf.notes || [] }));
+	const snap = JSON.parse(state.redoStack.pop());
+	wf.nodes = snap.nodes;
+	wf.connections = snap.connections;
+	wf.notes = snap.notes || [];
+	saveToStorage();
+	renderNodes();
+	toast('Redid change', 'info');
+}
+
 function saveToStorage() {
 	localStorage.setItem(STORAGE_KEYS.workflows, JSON.stringify(state.workflows));
-	localStorage.setItem(STORAGE_KEYS.executions, JSON.stringify(state.executions.slice(0, 50)));
+	localStorage.setItem(STORAGE_KEYS.executions, JSON.stringify(state.executions.slice(0, 60)));
 	localStorage.setItem(STORAGE_KEYS.credentials, JSON.stringify(state.credentials));
+	localStorage.setItem(STORAGE_KEYS.variables, JSON.stringify(state.variables));
 	$('#save-status').textContent = 'Saved';
 	updateBadges();
 }
@@ -59,10 +107,19 @@ function loadFromStorage() {
 		state.workflows = JSON.parse(localStorage.getItem(STORAGE_KEYS.workflows) || '[]');
 		state.executions = JSON.parse(localStorage.getItem(STORAGE_KEYS.executions) || '[]');
 		state.credentials = JSON.parse(localStorage.getItem(STORAGE_KEYS.credentials) || '[]');
+		state.variables = JSON.parse(localStorage.getItem(STORAGE_KEYS.variables) || '[]');
 	} catch {
 		state.workflows = [];
 		state.executions = [];
 		state.credentials = [];
+		state.variables = [];
+	}
+
+	if (state.variables.length === 0) {
+		state.variables = [
+			{ id: uid('var'), key: 'APP_NAME', value: 'Automation Helper' },
+			{ id: uid('var'), key: 'DEFAULT_ENV', value: 'production' },
+		];
 	}
 
 	if (state.workflows.length === 0) {
@@ -74,6 +131,7 @@ function loadFromStorage() {
 			updatedAt: new Date().toISOString(),
 			nodes: structuredClone(starter.nodes),
 			connections: structuredClone(starter.connections),
+			notes: structuredClone(starter.notes || []),
 		});
 		saveToStorage();
 	}
@@ -98,6 +156,7 @@ function switchView(viewName) {
 	if (viewName === 'workflows') renderWorkflowsView();
 	if (viewName === 'executions') renderExecutionsView();
 	if (viewName === 'credentials') renderCredentialsView();
+	if (viewName === 'variables') renderVariablesView();
 	if (viewName === 'templates') renderTemplatesView();
 }
 
@@ -110,21 +169,61 @@ function applyCanvasTransform() {
 function getPortPosition(node, side, portName = 'main') {
 	const width = 210;
 	const height = 68;
-	if (side === 'in') {
-		return { x: node.x, y: node.y + height / 2 };
-	}
-	if (portName === 'true') {
-		return { x: node.x + width, y: node.y + height * 0.32 };
-	}
-	if (portName === 'false') {
-		return { x: node.x + width, y: node.y + height * 0.68 };
-	}
+	if (side === 'in') return { x: node.x, y: node.y + height / 2 };
+	if (portName === 'true') return { x: node.x + width, y: node.y + height * 0.32 };
+	if (portName === 'false') return { x: node.x + width, y: node.y + height * 0.68 };
 	return { x: node.x + width, y: node.y + height / 2 };
 }
 
 function bezierPath(x1, y1, x2, y2) {
 	const dx = Math.max(Math.abs(x2 - x1) * 0.55, 60);
 	return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+}
+
+function renderNotes() {
+	const wf = currentWorkflow();
+	const layer = $('#notes-layer');
+	if (!layer) return;
+	layer.innerHTML = '';
+
+	for (const note of wf.notes || []) {
+		const el = document.createElement('div');
+		el.className = 'ah-sticky-note';
+		el.style.left = `${note.x}px`;
+		el.style.top = `${note.y}px`;
+		el.style.width = `${note.width || 260}px`;
+		el.style.background = note.color || '#3b2f63';
+		el.dataset.noteId = note.id;
+
+		el.innerHTML = `
+			<div class="ah-sticky-header">
+				<span>Sticky Note</span>
+				<button class="ah-sticky-del" title="Remove Note">✕</button>
+			</div>
+			<textarea class="ah-sticky-textarea" placeholder="Write workflow notes...">${escapeHtml(note.text)}</textarea>
+		`;
+
+		el.addEventListener('mousedown', (e) => {
+			if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'BUTTON') return;
+			e.stopPropagation();
+			state.draggingNote = { note, startX: e.clientX, startY: e.clientY, origX: note.x, origY: note.y };
+		});
+
+		el.querySelector('.ah-sticky-textarea').addEventListener('input', (e) => {
+			note.text = e.target.value;
+			saveToStorage();
+		});
+
+		el.querySelector('.ah-sticky-del').addEventListener('click', (e) => {
+			e.stopPropagation();
+			pushUndoSnapshot();
+			wf.notes = (wf.notes || []).filter((n) => n.id !== note.id);
+			saveToStorage();
+			renderNotes();
+		});
+
+		layer.appendChild(el);
+	}
 }
 
 function renderConnections() {
@@ -149,6 +248,7 @@ function renderConnections() {
 		path.title = 'Click to remove connection';
 		path.addEventListener('click', (e) => {
 			e.stopPropagation();
+			pushUndoSnapshot();
 			wf.connections = wf.connections.filter((c) => c.id !== conn.id);
 			wf.updatedAt = new Date().toISOString();
 			saveToStorage();
@@ -186,6 +286,7 @@ function renderNodes() {
 		const el = document.createElement('div');
 		el.className = 'ah-node';
 		if (state.selectedNodeId === node.id) el.classList.add('selected');
+		if (node.disabled) el.classList.add('disabled-node');
 		if (runInfo?.status === 'success') el.classList.add('success');
 		if (runInfo?.status === 'error') el.classList.add('error');
 		if (runInfo?.status === 'running') el.classList.add('running');
@@ -203,12 +304,18 @@ function renderNodes() {
 						: '';
 
 		el.innerHTML = `
+			<div class="ah-node-toolbar">
+				<button class="ah-node-tool-btn btn-run-one" title="Execute Step">▶</button>
+				<button class="ah-node-tool-btn btn-toggle-mute" title="${node.disabled ? 'Enable Node' : 'Disable Node'}">${node.disabled ? '👁' : '⏸'}</button>
+				<button class="ah-node-tool-btn btn-dup-node" title="Duplicate Node">⧉</button>
+				<button class="ah-node-tool-btn danger btn-del-one" title="Delete Node">🗑</button>
+			</div>
 			<div class="ah-node-status">${statusLabel}</div>
 			${!def.isTrigger ? '<div class="ah-port ah-port-in" data-port="in" title="Input"></div>' : ''}
 			<div class="ah-node-icon" style="background:${def.color}">${def.icon}</div>
 			<div class="ah-node-info">
 				<div class="ah-node-title">${escapeHtml(node.name)}</div>
-				<div class="ah-node-sub">${escapeHtml(def.name)}</div>
+				<div class="ah-node-sub">${node.disabled ? 'Disabled' : escapeHtml(def.name)}</div>
 			</div>
 			${
 				def.outputs?.length === 2
@@ -218,23 +325,49 @@ function renderNodes() {
 			}
 		`;
 
+		// Hover toolbar actions
+		el.querySelector('.btn-run-one').addEventListener('click', async (e) => {
+			e.stopPropagation();
+			await runSingleNodeById(node.id);
+		});
+		el.querySelector('.btn-toggle-mute').addEventListener('click', (e) => {
+			e.stopPropagation();
+			pushUndoSnapshot();
+			node.disabled = !node.disabled;
+			saveToStorage();
+			renderNodes();
+			toast(node.disabled ? `Disabled "${node.name}"` : `Enabled "${node.name}"`, 'info');
+		});
+		el.querySelector('.btn-dup-node').addEventListener('click', (e) => {
+			e.stopPropagation();
+			pushUndoSnapshot();
+			const copy = structuredClone(node);
+			copy.id = uid('node');
+			copy.name = `${node.name} Copy`;
+			copy.x += 40;
+			copy.y += 95;
+			wf.nodes.push(copy);
+			saveToStorage();
+			renderNodes();
+			toast(`Duplicated "${node.name}"`, 'success');
+		});
+		el.querySelector('.btn-del-one').addEventListener('click', (e) => {
+			e.stopPropagation();
+			deleteNodeById(node.id);
+		});
+
 		// Select & drag node
 		el.addEventListener('mousedown', (e) => {
-			if (e.target.classList.contains('ah-port')) return;
+			if (e.target.classList.contains('ah-port') || e.target.closest('.ah-node-toolbar')) return;
 			e.stopPropagation();
 			state.selectedNodeId = node.id;
 			$$('.ah-node').forEach((n) => n.classList.toggle('selected', n.dataset.nodeId === node.id));
-			state.draggingNode = {
-				node,
-				startX: e.clientX,
-				startY: e.clientY,
-				origX: node.x,
-				origY: node.y,
-			};
+			state.draggingNode = { node, startX: e.clientX, startY: e.clientY, origX: node.x, origY: node.y, moved: false };
 		});
 
-		// Double-click to open n8n 3-column Inspector
+		// Double-click to open 3-column n8n Inspector
 		el.addEventListener('dblclick', (e) => {
+			if (e.target.closest('.ah-node-toolbar')) return;
 			e.stopPropagation();
 			openNodeModal(node.id);
 		});
@@ -265,6 +398,7 @@ function renderNodes() {
 							c.to === node.id,
 					);
 					if (!exists) {
+						pushUndoSnapshot();
 						wf.connections.push({
 							id: uid('conn'),
 							from: state.connectingFrom.nodeId,
@@ -284,7 +418,46 @@ function renderNodes() {
 		layer.appendChild(el);
 	}
 
+	renderNotes();
 	renderConnections();
+}
+
+function deleteNodeById(id) {
+	const wf = currentWorkflow();
+	pushUndoSnapshot();
+	wf.nodes = wf.nodes.filter((n) => n.id !== id);
+	wf.connections = wf.connections.filter((c) => c.from !== id && c.to !== id);
+	if (state.selectedNodeId === id) state.selectedNodeId = null;
+	saveToStorage();
+	renderNodes();
+	toast('Node deleted', 'info');
+}
+
+async function runSingleNodeById(nodeId) {
+	const wf = currentWorkflow();
+	const node = wf.nodes.find((n) => n.id === nodeId);
+	if (!node) return;
+	const inConn = wf.connections.find((c) => c.to === node.id);
+	const prevOutput = inConn ? state.nodeRunData[inConn.from]?.output || {} : {};
+	state.nodeRunData[node.id] = { status: 'running' };
+	renderNodes();
+	try {
+		const res = await executeSingleNode(node, prevOutput, { vars: getVarsMap(), credentials: state.credentials });
+		state.nodeRunData[node.id] = { status: 'success', input: prevOutput, output: res.output, durationMs: res.durationMs };
+		renderNodes();
+		if (state.inspectingNodeId === node.id) {
+			$('#modal-output-json').textContent = JSON.stringify(res.output, null, 2);
+		}
+		toast(`"${node.name}" succeeded in ${res.durationMs}ms`, 'success');
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		state.nodeRunData[node.id] = { status: 'error', input: prevOutput, output: { error: msg }, durationMs: 0 };
+		renderNodes();
+		if (state.inspectingNodeId === node.id) {
+			$('#modal-output-json').textContent = JSON.stringify({ error: msg }, null, 2);
+		}
+		toast(`"${node.name}" failed: ${msg}`, 'error');
+	}
 }
 
 function escapeHtml(str) {
@@ -317,7 +490,7 @@ function renderNodeCatalog(filter = '') {
 	for (const [category, items] of Object.entries(grouped)) {
 		const header = document.createElement('div');
 		header.className = 'ah-cat-title';
-		header.textContent = category;
+		header.textContent = `${category} (${items.length})`;
 		container.appendChild(header);
 
 		for (const def of items) {
@@ -338,9 +511,10 @@ function renderNodeCatalog(filter = '') {
 
 function addNodeToCanvas(def) {
 	const wf = currentWorkflow();
+	pushUndoSnapshot();
 	const lastNode = wf.nodes[wf.nodes.length - 1];
 	const x = lastNode ? lastNode.x + 270 : 100;
-	const y = lastNode ? lastNode.y : 180;
+	const y = lastNode ? lastNode.y : 185;
 
 	const newNode = {
 		id: uid('node'),
@@ -380,7 +554,6 @@ function openNodeModal(nodeId) {
 	$('#modal-node-name').value = node.name;
 	$('#modal-node-type').textContent = `${def.category} • ${def.name}`;
 
-	// Find incoming node's output as input preview
 	const inConn = wf.connections.find((c) => c.to === nodeId);
 	const prevOutput = inConn ? state.nodeRunData[inConn.from]?.output : state.nodeRunData[nodeId]?.input;
 	$('#modal-input-json').textContent = prevOutput
@@ -392,7 +565,6 @@ function openNodeModal(nodeId) {
 		? JSON.stringify(currOutput, null, 2)
 		: 'Click "Test Step" to execute this node and inspect live JSON output.';
 
-	// Build dynamic parameter form
 	const form = $('#modal-params-form');
 	form.innerHTML = '';
 	for (const field of def.fields || []) {
@@ -445,10 +617,7 @@ function closeNodeModal() {
 /* ==================== WORKFLOW EXECUTION ==================== */
 async function executeCurrentWorkflow() {
 	const wf = currentWorkflow();
-	if (wf.nodes.length === 0) {
-		toast('Add at least one node first!', 'error');
-		return;
-	}
+	if (wf.nodes.length === 0) return toast('Add at least one node first!', 'error');
 
 	const btn = $('#btn-execute-workflow');
 	btn.disabled = true;
@@ -464,30 +633,34 @@ async function executeCurrentWorkflow() {
 	const startedAt = Date.now();
 	let hasError = false;
 
-	const { logs } = await runWorkflow(wf, {
-		onNodeStart(node) {
-			state.nodeRunData[node.id] = { status: 'running' };
-			renderNodes();
+	const { logs } = await runWorkflow(
+		wf,
+		{
+			onNodeStart(node) {
+				state.nodeRunData[node.id] = { status: 'running' };
+				renderNodes();
+			},
+			onNodeComplete(node, res) {
+				state.nodeRunData[node.id] = { status: 'success', output: res.output, durationMs: res.durationMs };
+				renderNodes();
+				appendExecLog(node.name, 'success', res.durationMs, res.output);
+			},
+			onNodeError(node, message) {
+				hasError = true;
+				state.nodeRunData[node.id] = { status: 'error', output: { error: message }, durationMs: 0 };
+				renderNodes();
+				appendExecLog(node.name, 'error', 0, { error: message });
+			},
+			onWireActive(connId) {
+				const wire = $(`path[data-conn-id="${connId}"]`);
+				if (wire) {
+					wire.classList.add('active-flow');
+					setTimeout(() => wire.classList.remove('active-flow'), 1200);
+				}
+			},
 		},
-		onNodeComplete(node, res) {
-			state.nodeRunData[node.id] = { status: 'success', output: res.output, durationMs: res.durationMs };
-			renderNodes();
-			appendExecLog(node.name, 'success', res.durationMs, res.output);
-		},
-		onNodeError(node, message) {
-			hasError = true;
-			state.nodeRunData[node.id] = { status: 'error', output: { error: message }, durationMs: 0 };
-			renderNodes();
-			appendExecLog(node.name, 'error', 0, { error: message });
-		},
-		onWireActive(connId) {
-			const wire = $(`path[data-conn-id="${connId}"]`);
-			if (wire) {
-				wire.classList.add('active-flow');
-				setTimeout(() => wire.classList.remove('active-flow'), 1200);
-			}
-		},
-	});
+		{ vars: getVarsMap(), credentials: state.credentials },
+	);
 
 	const totalMs = Date.now() - startedAt;
 	$('#exec-status-dot').className = `ah-dot ${hasError ? 'error' : 'success'}`;
@@ -502,6 +675,7 @@ async function executeCurrentWorkflow() {
 		status: hasError ? 'error' : 'success',
 		durationMs: totalMs,
 		nodeCount: logs.length,
+		logs,
 		timestamp: new Date().toISOString(),
 	});
 	saveToStorage();
@@ -549,14 +723,13 @@ function renderWorkflowsView() {
 		card.querySelector('.btn-open-wf').addEventListener('click', () => {
 			state.currentWorkflowId = wf.id;
 			state.nodeRunData = {};
+			state.undoStack = [];
+			state.redoStack = [];
 			renderNodes();
 			switchView('editor');
 		});
 		card.querySelector('.btn-del-wf').addEventListener('click', () => {
-			if (state.workflows.length <= 1) {
-				toast('At least one workflow must remain.', 'error');
-				return;
-			}
+			if (state.workflows.length <= 1) return toast('At least one workflow must remain.', 'error');
 			state.workflows = state.workflows.filter((w) => w.id !== wf.id);
 			if (state.currentWorkflowId === wf.id) state.currentWorkflowId = state.workflows[0].id;
 			saveToStorage();
@@ -576,26 +749,42 @@ function renderExecutionsView() {
 	}
 	list.innerHTML = '';
 	for (const ex of state.executions) {
+		const wrap = document.createElement('div');
+		wrap.style.borderBottom = '1px solid var(--border-subtle)';
 		const row = document.createElement('div');
 		row.className = 'ah-exec-row';
+		row.style.cursor = 'pointer';
 		row.innerHTML = `
 			<div>
 				<strong>${escapeHtml(ex.workflowName)}</strong>
-				<div style="font-size:12px;color:var(--text-muted)">${new Date(ex.timestamp).toLocaleString()} • ${ex.nodeCount} nodes executed</div>
+				<div style="font-size:12px;color:var(--text-muted)">${new Date(ex.timestamp).toLocaleString()} • ${ex.nodeCount} nodes • Click to inspect JSON</div>
 			</div>
 			<div style="display:flex;align-items:center;gap:12px">
 				<span style="font-size:12.5px;color:var(--text-secondary)">${ex.durationMs}ms</span>
 				<span class="ah-pill ${ex.status === 'success' ? 'success' : 'error'}">${ex.status.toUpperCase()}</span>
 			</div>
 		`;
-		list.appendChild(row);
+		const details = document.createElement('pre');
+		details.className = 'ah-json-viewer';
+		details.style.display = 'none';
+		details.style.background = 'var(--bg-input)';
+		details.style.maxHeight = '240px';
+		details.textContent = JSON.stringify(ex.logs || [], null, 2);
+
+		row.addEventListener('click', () => {
+			details.style.display = details.style.display === 'none' ? 'block' : 'none';
+		});
+
+		wrap.appendChild(row);
+		wrap.appendChild(details);
+		list.appendChild(wrap);
 	}
 }
 
 function renderCredentialsView() {
 	const grid = $('#credentials-list');
 	if (state.credentials.length === 0) {
-		grid.innerHTML = '<div class="ah-card"><div class="ah-card-meta">No credentials saved yet. Click <strong>+ Add Credential</strong> to store an API key or token locally.</div></div>';
+		grid.innerHTML = '<div class="ah-card"><div class="ah-card-meta">No credentials saved yet. Click <strong>+ Add Credential</strong> to store an OpenAI, Gemini, Telegram, or HTTP Bearer key locally.</div></div>';
 		return;
 	}
 	grid.innerHTML = '';
@@ -619,6 +808,34 @@ function renderCredentialsView() {
 			toast('Credential removed', 'info');
 		});
 		grid.appendChild(card);
+	}
+}
+
+function renderVariablesView() {
+	const list = $('#variables-list');
+	if (!list) return;
+	if (state.variables.length === 0) {
+		list.innerHTML = '<div style="padding:24px;text-align:center;color:var(--text-muted)">No global variables yet.</div>';
+		return;
+	}
+	list.innerHTML = '';
+	for (const v of state.variables) {
+		const row = document.createElement('div');
+		row.className = 'ah-exec-row';
+		row.innerHTML = `
+			<div style="font-family:'JetBrains Mono',monospace;font-size:13px">
+				<strong style="color:#a78bfa">{{ $vars.${escapeHtml(v.key)} }}</strong>
+				<span style="margin-left:14px;color:var(--text-secondary)">= ${escapeHtml(v.value)}</span>
+			</div>
+			<button class="ah-btn-danger btn-del-var">Delete</button>
+		`;
+		row.querySelector('.btn-del-var').addEventListener('click', () => {
+			state.variables = state.variables.filter((x) => x.id !== v.id);
+			saveToStorage();
+			renderVariablesView();
+			toast('Variable deleted', 'info');
+		});
+		list.appendChild(row);
 	}
 }
 
@@ -646,6 +863,7 @@ function renderTemplatesView() {
 				updatedAt: new Date().toISOString(),
 				nodes: structuredClone(tpl.nodes),
 				connections: structuredClone(tpl.connections),
+				notes: structuredClone(tpl.notes || []),
 			};
 			state.workflows.unshift(wf);
 			state.currentWorkflowId = wf.id;
@@ -677,6 +895,7 @@ function createNewWorkflow() {
 			},
 		],
 		connections: [],
+		notes: [],
 	};
 	state.workflows.unshift(wf);
 	state.currentWorkflowId = wf.id;
@@ -689,15 +908,8 @@ function createNewWorkflow() {
 }
 
 function setupEvents() {
-	// Sidebar collapse
-	$('#btn-collapse-sidebar').addEventListener('click', () => {
-		$('#sidebar').classList.toggle('collapsed');
-	});
-
-	// Nav switching
-	$$('.ah-nav-item[data-view]').forEach((btn) => {
-		btn.addEventListener('click', () => switchView(btn.dataset.view));
-	});
+	$('#btn-collapse-sidebar').addEventListener('click', () => $('#sidebar').classList.toggle('collapsed'));
+	$$('.ah-nav-item[data-view]').forEach((btn) => btn.addEventListener('click', () => switchView(btn.dataset.view)));
 
 	// Theme toggle
 	const savedTheme = localStorage.getItem(STORAGE_KEYS.theme) || 'dark';
@@ -710,11 +922,9 @@ function setupEvents() {
 		$('#theme-label').textContent = next === 'dark' ? 'Light Mode' : 'Dark Mode';
 	});
 
-	// New workflow
 	$('#btn-new-workflow').addEventListener('click', createNewWorkflow);
 	$('#btn-new-workflow-page').addEventListener('click', createNewWorkflow);
 
-	// Workflow name & active toggle
 	$('#workflow-name-input').addEventListener('input', (e) => {
 		const wf = currentWorkflow();
 		wf.name = e.target.value;
@@ -732,29 +942,56 @@ function setupEvents() {
 
 	$('#btn-save-workflow').addEventListener('click', () => {
 		saveToStorage();
-		toast('Workflow saved locally!', 'success');
+		toast('Workflow saved!', 'success');
 	});
 
-	// Node Library Drawer
-	$('#btn-add-node').addEventListener('click', () => {
-		$('#node-drawer').classList.toggle('closed');
-	});
-	$('#btn-close-node-drawer').addEventListener('click', () => {
-		$('#node-drawer').classList.add('closed');
-	});
-	$('#node-search-input').addEventListener('input', (e) => {
-		renderNodeCatalog(e.target.value);
-	});
-
-	// Execute Workflow
+	$('#btn-add-node').addEventListener('click', () => $('#node-drawer').classList.toggle('closed'));
+	$('#btn-close-node-drawer').addEventListener('click', () => $('#node-drawer').classList.add('closed'));
+	$('#node-search-input').addEventListener('input', (e) => renderNodeCatalog(e.target.value));
 	$('#btn-execute-workflow').addEventListener('click', executeCurrentWorkflow);
+	$('#exec-drawer-toggle').addEventListener('click', () => $('#execution-drawer').classList.toggle('collapsed'));
 
-	// Bottom Exec Drawer Toggle
-	$('#exec-drawer-toggle').addEventListener('click', () => {
-		$('#execution-drawer').classList.toggle('collapsed');
+	// Sticky Note button
+	$('#btn-add-note')?.addEventListener('click', () => {
+		const wf = currentWorkflow();
+		pushUndoSnapshot();
+		if (!wf.notes) wf.notes = [];
+		wf.notes.push({
+			id: uid('note'),
+			x: 120 + wf.notes.length * 30,
+			y: 45 + wf.notes.length * 25,
+			width: 260,
+			color: '#3b2f63',
+			text: 'Add workflow note here...',
+		});
+		saveToStorage();
+		renderNotes();
+		toast('Sticky Note added!', 'info');
 	});
 
-	// Export / Import JSON
+	// Undo / Redo buttons & keyboard shortcuts
+	$('#btn-undo')?.addEventListener('click', undo);
+	$('#btn-redo')?.addEventListener('click', redo);
+
+	window.addEventListener('keydown', (e) => {
+		const tag = document.activeElement?.tagName;
+		if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+			e.preventDefault();
+			undo();
+		} else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+			e.preventDefault();
+			redo();
+		} else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+			e.preventDefault();
+			saveToStorage();
+			toast('Workflow saved!', 'success');
+		} else if ((e.key === 'Delete' || e.key === 'Backspace') && state.selectedNodeId) {
+			deleteNodeById(state.selectedNodeId);
+		}
+	});
+
+	// Export / Import JSON (supports both Automation Helper & real n8n JSON!)
 	$('#btn-export-json').addEventListener('click', () => {
 		const wf = currentWorkflow();
 		const blob = new Blob([JSON.stringify(wf, null, 2)], { type: 'application/json' });
@@ -770,23 +1007,23 @@ function setupEvents() {
 		const file = e.target.files?.[0];
 		if (!file) return;
 		try {
-			const data = JSON.parse(await file.text());
-			if (!Array.isArray(data.nodes)) throw new Error('Invalid workflow file');
+			const normalized = normalizeImportedWorkflow(JSON.parse(await file.text()));
 			const wf = {
 				id: uid('wf'),
-				name: data.name || 'Imported Automation',
+				name: normalized.name,
 				active: false,
 				updatedAt: new Date().toISOString(),
-				nodes: data.nodes,
-				connections: data.connections || [],
+				nodes: normalized.nodes,
+				connections: normalized.connections,
+				notes: normalized.notes || [],
 			};
 			state.workflows.unshift(wf);
 			state.currentWorkflowId = wf.id;
 			saveToStorage();
 			renderNodes();
-			toast('Workflow imported!', 'success');
-		} catch {
-			toast('Invalid JSON workflow file', 'error');
+			toast(`Imported "${wf.name}"!`, 'success');
+		} catch (err) {
+			toast(`Import failed: ${err instanceof Error ? err.message : 'Invalid JSON'}`, 'error');
 		}
 		e.target.value = '';
 	});
@@ -795,6 +1032,8 @@ function setupEvents() {
 	const viewport = $('#canvas-viewport');
 	viewport.addEventListener('mousedown', (e) => {
 		if (e.target === viewport || e.target.id === 'canvas-world' || e.target.id === 'connections-layer') {
+			state.selectedNodeId = null;
+			$$('.ah-node.selected').forEach((n) => n.classList.remove('selected'));
 			state.isPanning = true;
 			viewport.classList.add('panning');
 			state.panStart = { x: e.clientX - state.panX, y: e.clientY - state.panY };
@@ -807,6 +1046,10 @@ function setupEvents() {
 			state.panY = e.clientY - state.panStart.y;
 			applyCanvasTransform();
 		} else if (state.draggingNode) {
+			if (!state.draggingNode.moved) {
+				pushUndoSnapshot();
+				state.draggingNode.moved = true;
+			}
 			const dx = (e.clientX - state.draggingNode.startX) / state.zoom;
 			const dy = (e.clientY - state.draggingNode.startY) / state.zoom;
 			state.draggingNode.node.x = Math.round(state.draggingNode.origX + dx);
@@ -817,6 +1060,16 @@ function setupEvents() {
 				nodeEl.style.top = `${state.draggingNode.node.y}px`;
 			}
 			renderConnections();
+		} else if (state.draggingNote) {
+			const dx = (e.clientX - state.draggingNote.startX) / state.zoom;
+			const dy = (e.clientY - state.draggingNote.startY) / state.zoom;
+			state.draggingNote.note.x = Math.round(state.draggingNote.origX + dx);
+			state.draggingNote.note.y = Math.round(state.draggingNote.origY + dy);
+			const noteEl = $(`.ah-sticky-note[data-note-id="${state.draggingNote.note.id}"]`);
+			if (noteEl) {
+				noteEl.style.left = `${state.draggingNote.note.x}px`;
+				noteEl.style.top = `${state.draggingNote.note.y}px`;
+			}
 		} else if (state.connectingFrom) {
 			const rect = viewport.getBoundingClientRect();
 			state.tempMouse = {
@@ -836,6 +1089,10 @@ function setupEvents() {
 			state.draggingNode = null;
 			saveToStorage();
 		}
+		if (state.draggingNote) {
+			state.draggingNote = null;
+			saveToStorage();
+		}
 		if (state.connectingFrom) {
 			state.connectingFrom = null;
 			renderConnections();
@@ -853,75 +1110,32 @@ function setupEvents() {
 		{ passive: false },
 	);
 
-	$('#btn-zoom-in').addEventListener('click', () => {
-		state.zoom = Math.min(state.zoom + 0.15, 1.8);
-		applyCanvasTransform();
-	});
-	$('#btn-zoom-out').addEventListener('click', () => {
-		state.zoom = Math.max(state.zoom - 0.15, 0.45);
-		applyCanvasTransform();
-	});
-	$('#btn-zoom-fit').addEventListener('click', () => {
-		state.zoom = 1;
-		state.panX = 40;
-		state.panY = 40;
-		applyCanvasTransform();
-	});
+	$('#btn-zoom-in').addEventListener('click', () => { state.zoom = Math.min(state.zoom + 0.15, 1.8); applyCanvasTransform(); });
+	$('#btn-zoom-out').addEventListener('click', () => { state.zoom = Math.max(state.zoom - 0.15, 0.45); applyCanvasTransform(); });
+	$('#btn-zoom-fit').addEventListener('click', () => { state.zoom = 1; state.panX = 40; state.panY = 40; applyCanvasTransform(); });
 	$('#btn-tidy-canvas').addEventListener('click', () => {
 		const wf = currentWorkflow();
-		wf.nodes.forEach((n, idx) => {
-			n.x = 80 + idx * 270;
-			n.y = 180;
-		});
+		pushUndoSnapshot();
+		wf.nodes.forEach((n, idx) => { n.x = 80 + idx * 270; n.y = 185; });
 		saveToStorage();
 		renderNodes();
 		toast('Canvas tidied!', 'info');
 	});
 
-	// Node Inspector Modal events
+	// Node Inspector Modal
 	$('#btn-close-node-modal').addEventListener('click', closeNodeModal);
-	$('#node-modal-backdrop').addEventListener('click', (e) => {
-		if (e.target.id === 'node-modal-backdrop') closeNodeModal();
-	});
+	$('#node-modal-backdrop').addEventListener('click', (e) => { if (e.target.id === 'node-modal-backdrop') closeNodeModal(); });
 	$('#modal-node-name').addEventListener('input', (e) => {
 		const wf = currentWorkflow();
 		const node = wf.nodes.find((n) => n.id === state.inspectingNodeId);
-		if (node) {
-			node.name = e.target.value;
-			saveToStorage();
-			renderNodes();
-		}
+		if (node) { node.name = e.target.value; saveToStorage(); renderNodes(); }
 	});
 	$('#btn-delete-node').addEventListener('click', () => {
-		const wf = currentWorkflow();
 		const id = state.inspectingNodeId;
-		wf.nodes = wf.nodes.filter((n) => n.id !== id);
-		wf.connections = wf.connections.filter((c) => c.from !== id && c.to !== id);
-		saveToStorage();
 		closeNodeModal();
-		toast('Node deleted', 'info');
+		deleteNodeById(id);
 	});
-	$('#btn-test-node').addEventListener('click', async () => {
-		const wf = currentWorkflow();
-		const node = wf.nodes.find((n) => n.id === state.inspectingNodeId);
-		if (!node) return;
-		const inConn = wf.connections.find((c) => c.to === node.id);
-		const prevOutput = inConn ? state.nodeRunData[inConn.from]?.output || {} : {};
-		$('#modal-output-json').textContent = 'Running step...';
-		try {
-			const res = await executeSingleNode(node, prevOutput);
-			state.nodeRunData[node.id] = { status: 'success', input: prevOutput, output: res.output, durationMs: res.durationMs };
-			$('#modal-output-json').textContent = JSON.stringify(res.output, null, 2);
-			renderNodes();
-			toast(`Step succeeded in ${res.durationMs}ms`, 'success');
-		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
-			state.nodeRunData[node.id] = { status: 'error', input: prevOutput, output: { error: msg }, durationMs: 0 };
-			$('#modal-output-json').textContent = JSON.stringify({ error: msg }, null, 2);
-			renderNodes();
-			toast(`Step failed: ${msg}`, 'error');
-		}
-	});
+	$('#btn-test-node').addEventListener('click', () => runSingleNodeById(state.inspectingNodeId));
 
 	// Credentials Modal
 	$('#btn-add-credential').addEventListener('click', () => $('#cred-modal-backdrop').classList.remove('hidden'));
@@ -941,7 +1155,38 @@ function setupEvents() {
 		toast('Credential saved!', 'success');
 	});
 
-	// Clear Executions
+	// Add Variable button
+	$('#btn-add-variable')?.addEventListener('click', () => {
+		const key = prompt('Enter Variable Key (e.g., API_BASE_URL):');
+		if (!key) return;
+		const value = prompt(`Enter Value for ${key}:`) ?? '';
+		state.variables.push({ id: uid('var'), key: key.trim().replace(/\s+/g, '_'), value });
+		saveToStorage();
+		renderVariablesView();
+		toast(`Variable "${key}" added!`, 'success');
+	});
+
+	// Settings Backup & Reset
+	$('#btn-backup-all')?.addEventListener('click', () => {
+		const dump = {
+			exportedAt: new Date().toISOString(),
+			workflows: state.workflows,
+			variables: state.variables,
+			executions: state.executions,
+		};
+		const blob = new Blob([JSON.stringify(dump, null, 2)], { type: 'application/json' });
+		const a = document.createElement('a');
+		a.href = URL.createObjectURL(blob);
+		a.download = 'automation-helper-backup.json';
+		a.click();
+		toast('Full workspace backup downloaded!', 'success');
+	});
+	$('#btn-reset-workspace')?.addEventListener('click', () => {
+		if (!confirm('Reset Automation Helper workspace to starter defaults?')) return;
+		Object.values(STORAGE_KEYS).forEach((k) => localStorage.removeItem(k));
+		location.reload();
+	});
+
 	$('#btn-clear-executions').addEventListener('click', () => {
 		state.executions = [];
 		saveToStorage();

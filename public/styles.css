@@ -1271,3 +1271,123 @@ body {
 	color: var(--text-muted);
 	padding: 12px 0;
 }
+
+/* ==================== n8n-Complete Canvas Enhancements ==================== */
+.ah-ctrl-sep {
+	width: 1px;
+	height: 18px;
+	background: var(--border-subtle);
+	margin: 0 2px;
+}
+
+.ah-node.disabled-node {
+	opacity: 0.52;
+	border-style: dashed;
+}
+
+/* Floating n8n Hover Action Toolbar above each node */
+.ah-node-toolbar {
+	position: absolute;
+	top: -34px;
+	left: 50%;
+	transform: translateX(-50%);
+	display: none;
+	align-items: center;
+	gap: 3px;
+	padding: 3px 5px;
+	background: var(--bg-sidebar);
+	border: 1px solid var(--border-strong);
+	border-radius: 8px;
+	box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+	z-index: 25;
+}
+
+.ah-node:hover .ah-node-toolbar,
+.ah-node.selected .ah-node-toolbar {
+	display: flex;
+}
+
+.ah-node-tool-btn {
+	border: none;
+	background: transparent;
+	color: var(--text-secondary);
+	width: 24px;
+	height: 24px;
+	border-radius: 6px;
+	font-size: 12px;
+	cursor: pointer;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.ah-node-tool-btn:hover {
+	background: var(--bg-surface-hover);
+	color: var(--text-primary);
+}
+
+.ah-node-tool-btn.danger:hover {
+	color: #f87171;
+	background: rgba(239, 68, 68, 0.15);
+}
+
+/* Sticky Notes (n8n Style) */
+.ah-notes-layer {
+	position: absolute;
+	top: 0;
+	left: 0;
+}
+
+.ah-sticky-note {
+	position: absolute;
+	min-width: 220px;
+	min-height: 90px;
+	border-radius: 12px;
+	padding: 10px 12px 12px;
+	border: 1px solid rgba(255, 255, 255, 0.14);
+	box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	cursor: move;
+}
+
+.ah-sticky-header {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	font-size: 10.5px;
+	font-weight: 700;
+	color: rgba(255, 255, 255, 0.72);
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+
+.ah-sticky-del {
+	border: none;
+	background: transparent;
+	color: rgba(255, 255, 255, 0.7);
+	cursor: pointer;
+	font-size: 12px;
+}
+
+.ah-sticky-del:hover {
+	color: #fff;
+}
+
+.ah-sticky-textarea {
+	width: 100%;
+	flex: 1;
+	min-height: 58px;
+	background: transparent;
+	border: none;
+	color: #f8fafc;
+	font-family: inherit;
+	font-size: 12.5px;
+	line-height: 1.45;
+	resize: both;
+}
+
+.ah-sticky-textarea:focus {
+	outline: none;
+}

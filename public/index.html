@@ -54,9 +54,17 @@
 					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
 					<span class="ah-nav-label">Credentials</span>
 				</button>
+				<button class="ah-nav-item" data-view="variables">
+					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h13"/><circle cx="19" cy="14" r="3"/></svg>
+					<span class="ah-nav-label">Variables</span>
+				</button>
 				<button class="ah-nav-item" data-view="templates">
 					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
 					<span class="ah-nav-label">Templates</span>
+				</button>
+				<button class="ah-nav-item" data-view="settings">
+					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+					<span class="ah-nav-label">Settings</span>
 				</button>
 			</nav>
 
@@ -110,6 +118,7 @@
 			<section id="view-editor" class="ah-view active">
 				<div id="canvas-viewport" class="ah-canvas-viewport">
 					<div id="canvas-world" class="ah-canvas-world">
+						<div id="notes-layer" class="ah-notes-layer"></div>
 						<svg id="connections-layer" class="ah-connections-svg"></svg>
 						<div id="nodes-layer" class="ah-nodes-layer"></div>
 					</div>
@@ -120,6 +129,11 @@
 						<button id="btn-zoom-in" class="ah-ctrl-btn" title="Zoom In">+</button>
 						<span id="zoom-level" class="ah-zoom-label">100%</span>
 						<button id="btn-zoom-out" class="ah-ctrl-btn" title="Zoom Out">−</button>
+						<span class="ah-ctrl-sep"></span>
+						<button id="btn-undo" class="ah-ctrl-btn" title="Undo (Ctrl+Z)">↶</button>
+						<button id="btn-redo" class="ah-ctrl-btn" title="Redo (Ctrl+Y)">↷</button>
+						<span class="ah-ctrl-sep"></span>
+						<button id="btn-add-note" class="ah-ctrl-btn" title="Add Sticky Note">📝 Note</button>
 						<button id="btn-tidy-canvas" class="ah-ctrl-btn" title="Auto Tidy Nodes">✨ Tidy</button>
 					</div>
 
@@ -193,7 +207,19 @@
 				<div id="credentials-list" class="ah-cards-grid"></div>
 			</section>
 
-			<!-- VIEW 5: Templates Gallery -->
+			<!-- VIEW 5: Variables -->
+			<section id="view-variables" class="ah-view ah-page-view">
+				<div class="ah-page-header">
+					<div>
+						<h1>Global Variables</h1>
+						<p>Define reusable variables accessible in any node using <code>{{ $vars.KEY }}</code>.</p>
+					</div>
+					<button id="btn-add-variable" class="ah-btn-primary">+ Add Variable</button>
+				</div>
+				<div id="variables-list" class="ah-table-card"></div>
+			</section>
+
+			<!-- VIEW 6: Templates Gallery -->
 			<section id="view-templates" class="ah-view ah-page-view">
 				<div class="ah-page-header">
 					<div>
@@ -202,6 +228,34 @@
 					</div>
 				</div>
 				<div id="templates-grid" class="ah-cards-grid"></div>
+			</section>
+
+			<!-- VIEW 7: Settings -->
+			<section id="view-settings" class="ah-view ah-page-view">
+				<div class="ah-page-header">
+					<div>
+						<h1>Settings</h1>
+						<p>Manage your Automation Helper Studio preferences and workspace backups.</p>
+					</div>
+				</div>
+				<div class="ah-cards-grid">
+					<div class="ah-card">
+						<div class="ah-card-title">Instance Information</div>
+						<div class="ah-card-meta">
+							<strong>Software:</strong> Automation Helper Studio v2.0<br/>
+							<strong>Engine:</strong> Node-based Visual Workflow Engine (n8n JSON Compatible)<br/>
+							<strong>Nodes Available:</strong> 32 Built-in Nodes &amp; AI Agents
+						</div>
+					</div>
+					<div class="ah-card">
+						<div class="ah-card-title">Workspace Backup &amp; Restore</div>
+						<div class="ah-card-meta">Download all your workflows, variables, and execution logs as a single JSON backup, or reset to starter defaults.</div>
+						<div class="ah-card-actions">
+							<button id="btn-backup-all" class="ah-btn-primary">Download Full Backup</button>
+							<button id="btn-reset-workspace" class="ah-btn-danger">Reset Workspace</button>
+						</div>
+					</div>
+				</div>
 			</section>
 		</main>
 	</div>
