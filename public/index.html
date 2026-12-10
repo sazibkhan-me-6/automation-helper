@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<title>Automation Helper — Workflow Automation Studio</title>
+	<meta name="description" content="Automation Helper — Visual node-based workflow automation web software." />
+	<link rel="icon" type="image/svg+xml" href="/assets/ah-logo-icon.svg" />
+	<link rel="preconnect" href="https://fonts.googleapis.com" />
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+	<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+	<link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+	<div id="app" class="ah-shell">
+		<!-- Left Sidebar (n8n Architecture) -->
+		<aside id="sidebar" class="ah-sidebar">
+			<div class="ah-sidebar-top">
+				<a href="#editor" class="ah-brand" id="brand-home">
+					<img src="/assets/ah-logo-icon.svg" alt="Automation Helper" class="ah-brand-logo" />
+					<div class="ah-brand-text">
+						<span class="ah-brand-name">Automation</span>
+						<span class="ah-brand-sub">HELPER</span>
+					</div>
+				</a>
+				<button id="btn-collapse-sidebar" class="ah-icon-btn" title="Toggle Sidebar" aria-label="Toggle Sidebar">
+					<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg>
+				</button>
+			</div>
+
+			<div class="ah-sidebar-cta">
+				<button id="btn-new-workflow" class="ah-btn-primary ah-full-btn">
+					<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+					<span class="ah-nav-label">New Workflow</span>
+				</button>
+			</div>
+
+			<nav class="ah-nav">
+				<button class="ah-nav-item active" data-view="editor">
+					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="15" y="3" width="6" height="6" rx="1.5"/><rect x="15" y="15" width="6" height="6" rx="1.5"/><path d="M9 6h6M18 9v6"/></svg>
+					<span class="ah-nav-label">Canvas Editor</span>
+				</button>
+				<button class="ah-nav-item" data-view="workflows">
+					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18M3 12h18M3 17h18"/></svg>
+					<span class="ah-nav-label">Workflows</span>
+					<span class="ah-nav-badge" id="badge-workflows">1</span>
+				</button>
+				<button class="ah-nav-item" data-view="executions">
+					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+					<span class="ah-nav-label">Executions</span>
+					<span class="ah-nav-badge" id="badge-executions">0</span>
+				</button>
+				<button class="ah-nav-item" data-view="credentials">
+					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+					<span class="ah-nav-label">Credentials</span>
+				</button>
+				<button class="ah-nav-item" data-view="templates">
+					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+					<span class="ah-nav-label">Templates</span>
+				</button>
+			</nav>
+
+			<div class="ah-sidebar-footer">
+				<button id="btn-theme-toggle" class="ah-nav-item" title="Switch Dark / Light Theme">
+					<svg id="theme-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+					<span class="ah-nav-label" id="theme-label">Light Mode</span>
+				</button>
+				<div class="ah-user-pill">
+					<div class="ah-avatar">S</div>
+					<div class="ah-user-meta ah-nav-label">
+						<div class="ah-user-name">Personal Studio</div>
+						<div class="ah-user-plan">Automation Helper v1.0</div>
+					</div>
+				</div>
+			</div>
+		</aside>
+
+		<!-- Main Workspace -->
+		<main class="ah-main">
+			<!-- Top Bar (Editor Context) -->
+			<header id="editor-header" class="ah-topbar">
+				<div class="ah-topbar-left">
+					<input id="workflow-name-input" class="ah-workflow-title" type="text" value="My First Automation" aria-label="Workflow Name" />
+					<span class="ah-tag-pill">Personal</span>
+					<span id="save-status" class="ah-save-status">Saved</span>
+				</div>
+
+				<div class="ah-topbar-right">
+					<label class="ah-switch-wrap" title="Activate or deactivate workflow">
+						<span id="active-label" class="ah-switch-label">Inactive</span>
+						<input type="checkbox" id="workflow-active-toggle" class="ah-switch-input" />
+						<span class="ah-switch-track"></span>
+					</label>
+
+					<button id="btn-import-json" class="ah-btn-ghost" title="Import Workflow JSON">Import</button>
+					<button id="btn-export-json" class="ah-btn-ghost" title="Export Workflow JSON">Export</button>
+					<button id="btn-save-workflow" class="ah-btn-secondary">Save</button>
+					<button id="btn-add-node" class="ah-btn-secondary">
+						<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg>
+						Add Node
+					</button>
+					<button id="btn-execute-workflow" class="ah-btn-primary">
+						<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+						<span>Execute Workflow</span>
+					</button>
+				</div>
+			</header>
+
+			<!-- VIEW 1: Visual Workflow Canvas Editor -->
+			<section id="view-editor" class="ah-view active">
+				<div id="canvas-viewport" class="ah-canvas-viewport">
+					<div id="canvas-world" class="ah-canvas-world">
+						<svg id="connections-layer" class="ah-connections-svg"></svg>
+						<div id="nodes-layer" class="ah-nodes-layer"></div>
+					</div>
+
+					<!-- Floating Bottom-Left Canvas Controls (n8n style) -->
+					<div class="ah-canvas-controls">
+						<button id="btn-zoom-fit" class="ah-ctrl-btn" title="Fit to Screen">⊡</button>
+						<button id="btn-zoom-in" class="ah-ctrl-btn" title="Zoom In">+</button>
+						<span id="zoom-level" class="ah-zoom-label">100%</span>
+						<button id="btn-zoom-out" class="ah-ctrl-btn" title="Zoom Out">−</button>
+						<button id="btn-tidy-canvas" class="ah-ctrl-btn" title="Auto Tidy Nodes">✨ Tidy</button>
+					</div>
+
+					<!-- Floating Helper Hint -->
+					<div class="ah-canvas-hint">
+						Drag nodes to move • Drag from right dot to left dot to connect • Double-click any node to configure
+					</div>
+
+					<!-- Bottom Execution Console Drawer -->
+					<div id="execution-drawer" class="ah-exec-drawer collapsed">
+						<div class="ah-exec-drawer-bar" id="exec-drawer-toggle">
+							<div class="ah-exec-drawer-title">
+								<span id="exec-status-dot" class="ah-dot idle"></span>
+								<span>Execution Output</span>
+								<span id="exec-summary-text" class="ah-exec-summary">Ready to run</span>
+							</div>
+							<span class="ah-exec-chevron">▲</span>
+						</div>
+						<div id="exec-drawer-body" class="ah-exec-drawer-body">
+							<div class="ah-empty-small">Click <strong>Execute Workflow</strong> to run your nodes and inspect live output data.</div>
+						</div>
+					</div>
+				</div>
+
+				<!-- Right Node Library Drawer (n8n style) -->
+				<aside id="node-drawer" class="ah-node-drawer closed">
+					<div class="ah-drawer-header">
+						<h3>Add a Node</h3>
+						<button id="btn-close-node-drawer" class="ah-icon-btn">✕</button>
+					</div>
+					<div class="ah-drawer-search">
+						<input id="node-search-input" type="text" placeholder="Search nodes (HTTP, AI, IF, Code, Telegram...)" />
+					</div>
+					<div id="node-catalog-list" class="ah-node-catalog"></div>
+				</aside>
+			</section>
+
+			<!-- VIEW 2: Workflows List -->
+			<section id="view-workflows" class="ah-view ah-page-view">
+				<div class="ah-page-header">
+					<div>
+						<h1>Workflows</h1>
+						<p>Manage and organize all your personal automations.</p>
+					</div>
+					<button id="btn-new-workflow-page" class="ah-btn-primary">+ Create Workflow</button>
+				</div>
+				<div id="workflows-grid" class="ah-cards-grid"></div>
+			</section>
+
+			<!-- VIEW 3: Executions History -->
+			<section id="view-executions" class="ah-view ah-page-view">
+				<div class="ah-page-header">
+					<div>
+						<h1>Executions</h1>
+						<p>Review past workflow runs, timings, and node-level JSON results.</p>
+					</div>
+					<button id="btn-clear-executions" class="ah-btn-ghost">Clear History</button>
+				</div>
+				<div id="executions-list" class="ah-table-card"></div>
+			</section>
+
+			<!-- VIEW 4: Credentials -->
+			<section id="view-credentials" class="ah-view ah-page-view">
+				<div class="ah-page-header">
+					<div>
+						<h1>Credentials</h1>
+						<p>Store API keys &amp; tokens securely in your local browser storage for HTTP and AI nodes.</p>
+					</div>
+					<button id="btn-add-credential" class="ah-btn-primary">+ Add Credential</button>
+				</div>
+				<div id="credentials-list" class="ah-cards-grid"></div>
+			</section>
+
+			<!-- VIEW 5: Templates Gallery -->
+			<section id="view-templates" class="ah-view ah-page-view">
+				<div class="ah-page-header">
+					<div>
+						<h1>Automation Templates</h1>
+						<p>Launch ready-made workflows in one click and customize them for your needs.</p>
+					</div>
+				</div>
+				<div id="templates-grid" class="ah-cards-grid"></div>
+			</section>
+		</main>
+	</div>
+
+	<!-- n8n-Style 3-Column Node Inspector Modal -->
+	<div id="node-modal-backdrop" class="ah-modal-backdrop hidden">
+		<div class="ah-node-modal">
+			<div class="ah-modal-header">
+				<div class="ah-modal-title-group">
+					<div id="modal-node-icon" class="ah-modal-icon"></div>
+					<div>
+						<input id="modal-node-name" class="ah-modal-name-input" type="text" />
+						<div id="modal-node-type" class="ah-modal-subtitle"></div>
+					</div>
+				</div>
+				<div class="ah-modal-actions">
+					<button id="btn-test-node" class="ah-btn-primary">▶ Test Step</button>
+					<button id="btn-delete-node" class="ah-btn-danger">Delete</button>
+					<button id="btn-close-node-modal" class="ah-icon-btn">✕</button>
+				</div>
+			</div>
+
+			<div class="ah-modal-columns">
+				<!-- Left: Input JSON -->
+				<div class="ah-modal-col">
+					<div class="ah-col-header">INPUT</div>
+					<pre id="modal-input-json" class="ah-json-viewer">No input data yet. Execute previous node first.</pre>
+				</div>
+
+				<!-- Center: Node Parameters -->
+				<div class="ah-modal-col ah-modal-col-center">
+					<div class="ah-col-header">PARAMETERS</div>
+					<div id="modal-params-form" class="ah-params-form"></div>
+				</div>
+
+				<!-- Right: Output JSON -->
+				<div class="ah-modal-col">
+					<div class="ah-col-header">OUTPUT</div>
+					<pre id="modal-output-json" class="ah-json-viewer">Click "Test Step" to inspect output.</pre>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<!-- Add Credential Modal -->
+	<div id="cred-modal-backdrop" class="ah-modal-backdrop hidden">
+		<div class="ah-small-modal">
+			<div class="ah-modal-header">
+				<h3>Add New Credential</h3>
+				<button id="btn-close-cred-modal" class="ah-icon-btn">✕</button>
+			</div>
+			<form id="cred-form" class="ah-params-form">
+				<label class="ah-field">
+					<span>Credential Name</span>
+					<input id="cred-name" type="text" required placeholder="e.g., OpenAI API Key" />
+				</label>
+				<label class="ah-field">
+					<span>Service Type</span>
+					<select id="cred-type">
+						<option value="OpenAI / LLM API">OpenAI / LLM API</option>
+						<option value="Telegram Bot Token">Telegram Bot Token</option>
+						<option value="Slack Webhook">Slack Webhook</option>
+						<option value="HTTP Bearer Token">HTTP Bearer Token</option>
+						<option value="Custom API Key">Custom API Key</option>
+					</select>
+				</label>
+				<label class="ah-field">
+					<span>Secret Value / Token</span>
+					<input id="cred-value" type="password" required placeholder="sk-..." />
+				</label>
+				<div class="ah-form-footer">
+					<button type="submit" class="ah-btn-primary">Save Credential</button>
+				</div>
+			</form>
+		</div>
+	</div>
+
+	<input type="file" id="import-file-input" accept=".json" style="display:none" />
+	<div id="toast-container" class="ah-toast-container"></div>
+
+	<script type="module" src="/js/app.js"></script>
+</body>
+</html>

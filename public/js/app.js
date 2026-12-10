@@ -1,0 +1,959 @@
+import { executeSingleNode, runWorkflow } from './engine.js';
+import { getNodeDef, NODE_CATALOG, TEMPLATES } from './nodes.js';
+
+const STORAGE_KEYS = {
+	workflows: 'ah_workflows_v1',
+	executions: 'ah_executions_v1',
+	credentials: 'ah_credentials_v1',
+	theme: 'ah_theme_v1',
+};
+
+const state = {
+	workflows: [],
+	currentWorkflowId: null,
+	executions: [],
+	credentials: [],
+	nodeRunData: {},
+	selectedNodeId: null,
+	inspectingNodeId: null,
+	zoom: 1,
+	panX: 40,
+	panY: 40,
+	isPanning: false,
+	panStart: { x: 0, y: 0 },
+	draggingNode: null,
+	connectingFrom: null,
+	tempMouse: { x: 0, y: 0 },
+};
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+function uid(prefix = 'id') {
+	return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function toast(message, type = 'info') {
+	const container = $('#toast-container');
+	const el = document.createElement('div');
+	el.className = `ah-toast ${type}`;
+	el.textContent = message;
+	container.appendChild(el);
+	setTimeout(() => el.remove(), 3200);
+}
+
+function currentWorkflow() {
+	return state.workflows.find((w) => w.id === state.currentWorkflowId) || state.workflows[0];
+}
+
+function saveToStorage() {
+	localStorage.setItem(STORAGE_KEYS.workflows, JSON.stringify(state.workflows));
+	localStorage.setItem(STORAGE_KEYS.executions, JSON.stringify(state.executions.slice(0, 50)));
+	localStorage.setItem(STORAGE_KEYS.credentials, JSON.stringify(state.credentials));
+	$('#save-status').textContent = 'Saved';
+	updateBadges();
+}
+
+function loadFromStorage() {
+	try {
+		state.workflows = JSON.parse(localStorage.getItem(STORAGE_KEYS.workflows) || '[]');
+		state.executions = JSON.parse(localStorage.getItem(STORAGE_KEYS.executions) || '[]');
+		state.credentials = JSON.parse(localStorage.getItem(STORAGE_KEYS.credentials) || '[]');
+	} catch {
+		state.workflows = [];
+		state.executions = [];
+		state.credentials = [];
+	}
+
+	if (state.workflows.length === 0) {
+		const starter = TEMPLATES[0];
+		state.workflows.push({
+			id: uid('wf'),
+			name: starter.name,
+			active: true,
+			updatedAt: new Date().toISOString(),
+			nodes: structuredClone(starter.nodes),
+			connections: structuredClone(starter.connections),
+		});
+		saveToStorage();
+	}
+
+	state.currentWorkflowId = state.workflows[0].id;
+}
+
+function updateBadges() {
+	$('#badge-workflows').textContent = String(state.workflows.length);
+	$('#badge-executions').textContent = String(state.executions.length);
+}
+
+/* ==================== VIEW NAVIGATION ==================== */
+function switchView(viewName) {
+	$$('.ah-nav-item[data-view]').forEach((btn) => {
+		btn.classList.toggle('active', btn.dataset.view === viewName);
+	});
+	$$('.ah-view').forEach((v) => v.classList.remove('active'));
+	$(`#view-${viewName}`)?.classList.add('active');
+	$('#editor-header').style.display = viewName === 'editor' ? 'flex' : 'none';
+
+	if (viewName === 'workflows') renderWorkflowsView();
+	if (viewName === 'executions') renderExecutionsView();
+	if (viewName === 'credentials') renderCredentialsView();
+	if (viewName === 'templates') renderTemplatesView();
+}
+
+/* ==================== CANVAS RENDERING ==================== */
+function applyCanvasTransform() {
+	$('#canvas-world').style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`;
+	$('#zoom-level').textContent = `${Math.round(state.zoom * 100)}%`;
+}
+
+function getPortPosition(node, side, portName = 'main') {
+	const width = 210;
+	const height = 68;
+	if (side === 'in') {
+		return { x: node.x, y: node.y + height / 2 };
+	}
+	if (portName === 'true') {
+		return { x: node.x + width, y: node.y + height * 0.32 };
+	}
+	if (portName === 'false') {
+		return { x: node.x + width, y: node.y + height * 0.68 };
+	}
+	return { x: node.x + width, y: node.y + height / 2 };
+}
+
+function bezierPath(x1, y1, x2, y2) {
+	const dx = Math.max(Math.abs(x2 - x1) * 0.55, 60);
+	return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+}
+
+function renderConnections() {
+	const wf = currentWorkflow();
+	const svg = $('#connections-layer');
+	svg.innerHTML = '';
+
+	const nodesMap = new Map(wf.nodes.map((n) => [n.id, n]));
+
+	for (const conn of wf.connections) {
+		const fromNode = nodesMap.get(conn.from);
+		const toNode = nodesMap.get(conn.to);
+		if (!fromNode || !toNode) continue;
+
+		const p1 = getPortPosition(fromNode, 'out', conn.fromPort || 'main');
+		const p2 = getPortPosition(toNode, 'in');
+
+		const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+		path.setAttribute('d', bezierPath(p1.x, p1.y, p2.x, p2.y));
+		path.setAttribute('class', 'ah-wire-path');
+		path.dataset.connId = conn.id;
+		path.title = 'Click to remove connection';
+		path.addEventListener('click', (e) => {
+			e.stopPropagation();
+			wf.connections = wf.connections.filter((c) => c.id !== conn.id);
+			wf.updatedAt = new Date().toISOString();
+			saveToStorage();
+			renderConnections();
+			toast('Connection removed', 'info');
+		});
+		svg.appendChild(path);
+	}
+
+	if (state.connectingFrom) {
+		const fromNode = nodesMap.get(state.connectingFrom.nodeId);
+		if (fromNode) {
+			const p1 = getPortPosition(fromNode, 'out', state.connectingFrom.port);
+			const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+			path.setAttribute('d', bezierPath(p1.x, p1.y, state.tempMouse.x, state.tempMouse.y));
+			path.setAttribute('class', 'ah-wire-path temp-wire');
+			svg.appendChild(path);
+		}
+	}
+}
+
+function renderNodes() {
+	const wf = currentWorkflow();
+	const layer = $('#nodes-layer');
+	layer.innerHTML = '';
+
+	$('#workflow-name-input').value = wf.name;
+	$('#workflow-active-toggle').checked = Boolean(wf.active);
+	$('#active-label').textContent = wf.active ? 'Active' : 'Inactive';
+
+	for (const node of wf.nodes) {
+		const def = getNodeDef(node.type);
+		const runInfo = state.nodeRunData[node.id];
+
+		const el = document.createElement('div');
+		el.className = 'ah-node';
+		if (state.selectedNodeId === node.id) el.classList.add('selected');
+		if (runInfo?.status === 'success') el.classList.add('success');
+		if (runInfo?.status === 'error') el.classList.add('error');
+		if (runInfo?.status === 'running') el.classList.add('running');
+		el.style.left = `${node.x}px`;
+		el.style.top = `${node.y}px`;
+		el.dataset.nodeId = node.id;
+
+		const statusLabel =
+			runInfo?.status === 'running'
+				? 'Running...'
+				: runInfo?.status === 'success'
+					? `✓ ${runInfo.durationMs}ms`
+					: runInfo?.status === 'error'
+						? '✕ Error'
+						: '';
+
+		el.innerHTML = `
+			<div class="ah-node-status">${statusLabel}</div>
+			${!def.isTrigger ? '<div class="ah-port ah-port-in" data-port="in" title="Input"></div>' : ''}
+			<div class="ah-node-icon" style="background:${def.color}">${def.icon}</div>
+			<div class="ah-node-info">
+				<div class="ah-node-title">${escapeHtml(node.name)}</div>
+				<div class="ah-node-sub">${escapeHtml(def.name)}</div>
+			</div>
+			${
+				def.outputs?.length === 2
+					? `<div class="ah-port ah-port-out port-true" data-port="true" title="True output"><span class="ah-port-label">TRUE</span></div>
+					   <div class="ah-port ah-port-out port-false" data-port="false" title="False output"><span class="ah-port-label">FALSE</span></div>`
+					: '<div class="ah-port ah-port-out" data-port="main" title="Drag to connect"></div>'
+			}
+		`;
+
+		// Select & drag node
+		el.addEventListener('mousedown', (e) => {
+			if (e.target.classList.contains('ah-port')) return;
+			e.stopPropagation();
+			state.selectedNodeId = node.id;
+			$$('.ah-node').forEach((n) => n.classList.toggle('selected', n.dataset.nodeId === node.id));
+			state.draggingNode = {
+				node,
+				startX: e.clientX,
+				startY: e.clientY,
+				origX: node.x,
+				origY: node.y,
+			};
+		});
+
+		// Double-click to open n8n 3-column Inspector
+		el.addEventListener('dblclick', (e) => {
+			e.stopPropagation();
+			openNodeModal(node.id);
+		});
+
+		// Output port drag start
+		el.querySelectorAll('.ah-port-out').forEach((portEl) => {
+			portEl.addEventListener('mousedown', (e) => {
+				e.stopPropagation();
+				const rect = $('#canvas-viewport').getBoundingClientRect();
+				state.connectingFrom = { nodeId: node.id, port: portEl.dataset.port || 'main' };
+				state.tempMouse = {
+					x: (e.clientX - rect.left - state.panX) / state.zoom,
+					y: (e.clientY - rect.top - state.panY) / state.zoom,
+				};
+				renderConnections();
+			});
+		});
+
+		// Input port drop
+		el.querySelectorAll('.ah-port-in').forEach((portEl) => {
+			portEl.addEventListener('mouseup', (e) => {
+				e.stopPropagation();
+				if (state.connectingFrom && state.connectingFrom.nodeId !== node.id) {
+					const exists = wf.connections.some(
+						(c) =>
+							c.from === state.connectingFrom.nodeId &&
+							c.fromPort === state.connectingFrom.port &&
+							c.to === node.id,
+					);
+					if (!exists) {
+						wf.connections.push({
+							id: uid('conn'),
+							from: state.connectingFrom.nodeId,
+							fromPort: state.connectingFrom.port,
+							to: node.id,
+						});
+						wf.updatedAt = new Date().toISOString();
+						saveToStorage();
+						toast('Nodes connected!', 'success');
+					}
+				}
+				state.connectingFrom = null;
+				renderConnections();
+			});
+		});
+
+		layer.appendChild(el);
+	}
+
+	renderConnections();
+}
+
+function escapeHtml(str) {
+	return String(str ?? '')
+		.replace(/&/g, '&amp;')
+		.replace(/</g, '&lt;')
+		.replace(/>/g, '&gt;')
+		.replace(/"/g, '&quot;');
+}
+
+/* ==================== NODE LIBRARY DRAWER ==================== */
+function renderNodeCatalog(filter = '') {
+	const container = $('#node-catalog-list');
+	const q = filter.trim().toLowerCase();
+	const filtered = NODE_CATALOG.filter(
+		(n) =>
+			!q ||
+			n.name.toLowerCase().includes(q) ||
+			n.category.toLowerCase().includes(q) ||
+			n.subtitle.toLowerCase().includes(q),
+	);
+
+	const grouped = {};
+	for (const item of filtered) {
+		if (!grouped[item.category]) grouped[item.category] = [];
+		grouped[item.category].push(item);
+	}
+
+	container.innerHTML = '';
+	for (const [category, items] of Object.entries(grouped)) {
+		const header = document.createElement('div');
+		header.className = 'ah-cat-title';
+		header.textContent = category;
+		container.appendChild(header);
+
+		for (const def of items) {
+			const row = document.createElement('div');
+			row.className = 'ah-catalog-item';
+			row.innerHTML = `
+				<div class="ah-catalog-icon" style="background:${def.color}">${def.icon}</div>
+				<div>
+					<div class="ah-catalog-name">${escapeHtml(def.name)}</div>
+					<div class="ah-catalog-desc">${escapeHtml(def.subtitle)}</div>
+				</div>
+			`;
+			row.addEventListener('click', () => addNodeToCanvas(def));
+			container.appendChild(row);
+		}
+	}
+}
+
+function addNodeToCanvas(def) {
+	const wf = currentWorkflow();
+	const lastNode = wf.nodes[wf.nodes.length - 1];
+	const x = lastNode ? lastNode.x + 270 : 100;
+	const y = lastNode ? lastNode.y : 180;
+
+	const newNode = {
+		id: uid('node'),
+		type: def.type,
+		name: def.name,
+		x,
+		y,
+		params: structuredClone(def.defaultParams || {}),
+	};
+
+	wf.nodes.push(newNode);
+	if (lastNode && !def.isTrigger) {
+		wf.connections.push({
+			id: uid('conn'),
+			from: lastNode.id,
+			fromPort: getNodeDef(lastNode.type).outputs ? 'true' : 'main',
+			to: newNode.id,
+		});
+	}
+	wf.updatedAt = new Date().toISOString();
+	state.selectedNodeId = newNode.id;
+	saveToStorage();
+	renderNodes();
+	toast(`Added "${def.name}" node`, 'success');
+}
+
+/* ==================== 3-COLUMN NODE INSPECTOR MODAL ==================== */
+function openNodeModal(nodeId) {
+	const wf = currentWorkflow();
+	const node = wf.nodes.find((n) => n.id === nodeId);
+	if (!node) return;
+	const def = getNodeDef(node.type);
+
+	state.inspectingNodeId = nodeId;
+	$('#modal-node-icon').style.background = def.color;
+	$('#modal-node-icon').textContent = def.icon;
+	$('#modal-node-name').value = node.name;
+	$('#modal-node-type').textContent = `${def.category} • ${def.name}`;
+
+	// Find incoming node's output as input preview
+	const inConn = wf.connections.find((c) => c.to === nodeId);
+	const prevOutput = inConn ? state.nodeRunData[inConn.from]?.output : state.nodeRunData[nodeId]?.input;
+	$('#modal-input-json').textContent = prevOutput
+		? JSON.stringify(prevOutput, null, 2)
+		: 'No input data yet.\nRun the workflow or previous node first.';
+
+	const currOutput = state.nodeRunData[nodeId]?.output;
+	$('#modal-output-json').textContent = currOutput
+		? JSON.stringify(currOutput, null, 2)
+		: 'Click "Test Step" to execute this node and inspect live JSON output.';
+
+	// Build dynamic parameter form
+	const form = $('#modal-params-form');
+	form.innerHTML = '';
+	for (const field of def.fields || []) {
+		const wrap = document.createElement('label');
+		wrap.className = 'ah-field';
+		const labelSpan = document.createElement('span');
+		labelSpan.textContent = field.label;
+		wrap.appendChild(labelSpan);
+
+		let inputEl;
+		if (field.type === 'select') {
+			inputEl = document.createElement('select');
+			for (const opt of field.options || []) {
+				const o = document.createElement('option');
+				o.value = opt;
+				o.textContent = opt;
+				if ((node.params?.[field.key] ?? '') === opt) o.selected = true;
+				inputEl.appendChild(o);
+			}
+		} else if (field.type === 'textarea' || field.type === 'code') {
+			inputEl = document.createElement('textarea');
+			if (field.type === 'code') inputEl.className = 'code-input';
+			inputEl.value = node.params?.[field.key] ?? '';
+		} else {
+			inputEl = document.createElement('input');
+			inputEl.type = 'text';
+			inputEl.value = node.params?.[field.key] ?? '';
+		}
+
+		inputEl.addEventListener('input', () => {
+			if (!node.params) node.params = {};
+			node.params[field.key] = inputEl.value;
+			wf.updatedAt = new Date().toISOString();
+			saveToStorage();
+		});
+
+		wrap.appendChild(inputEl);
+		form.appendChild(wrap);
+	}
+
+	$('#node-modal-backdrop').classList.remove('hidden');
+}
+
+function closeNodeModal() {
+	state.inspectingNodeId = null;
+	$('#node-modal-backdrop').classList.add('hidden');
+	renderNodes();
+}
+
+/* ==================== WORKFLOW EXECUTION ==================== */
+async function executeCurrentWorkflow() {
+	const wf = currentWorkflow();
+	if (wf.nodes.length === 0) {
+		toast('Add at least one node first!', 'error');
+		return;
+	}
+
+	const btn = $('#btn-execute-workflow');
+	btn.disabled = true;
+	state.nodeRunData = {};
+	renderNodes();
+
+	const drawer = $('#execution-drawer');
+	drawer.classList.remove('collapsed');
+	$('#exec-status-dot').className = 'ah-dot running';
+	$('#exec-summary-text').textContent = 'Running workflow...';
+	$('#exec-drawer-body').innerHTML = '';
+
+	const startedAt = Date.now();
+	let hasError = false;
+
+	const { logs } = await runWorkflow(wf, {
+		onNodeStart(node) {
+			state.nodeRunData[node.id] = { status: 'running' };
+			renderNodes();
+		},
+		onNodeComplete(node, res) {
+			state.nodeRunData[node.id] = { status: 'success', output: res.output, durationMs: res.durationMs };
+			renderNodes();
+			appendExecLog(node.name, 'success', res.durationMs, res.output);
+		},
+		onNodeError(node, message) {
+			hasError = true;
+			state.nodeRunData[node.id] = { status: 'error', output: { error: message }, durationMs: 0 };
+			renderNodes();
+			appendExecLog(node.name, 'error', 0, { error: message });
+		},
+		onWireActive(connId) {
+			const wire = $(`path[data-conn-id="${connId}"]`);
+			if (wire) {
+				wire.classList.add('active-flow');
+				setTimeout(() => wire.classList.remove('active-flow'), 1200);
+			}
+		},
+	});
+
+	const totalMs = Date.now() - startedAt;
+	$('#exec-status-dot').className = `ah-dot ${hasError ? 'error' : 'success'}`;
+	$('#exec-summary-text').textContent = hasError
+		? `Completed with errors in ${totalMs}ms`
+		: `Succeeded (${logs.length} nodes) in ${totalMs}ms`;
+
+	state.executions.unshift({
+		id: uid('exec'),
+		workflowId: wf.id,
+		workflowName: wf.name,
+		status: hasError ? 'error' : 'success',
+		durationMs: totalMs,
+		nodeCount: logs.length,
+		timestamp: new Date().toISOString(),
+	});
+	saveToStorage();
+
+	btn.disabled = false;
+	toast(hasError ? 'Workflow finished with an error' : `Workflow executed in ${totalMs}ms!`, hasError ? 'error' : 'success');
+}
+
+function appendExecLog(name, status, durationMs, output) {
+	const body = $('#exec-drawer-body');
+	const item = document.createElement('div');
+	item.className = 'ah-exec-log-item';
+	item.innerHTML = `
+		<div class="ah-exec-log-head">
+			<span>${status === 'success' ? '✅' : '❌'} ${escapeHtml(name)}</span>
+			<span style="color:var(--text-muted)">${durationMs}ms</span>
+		</div>
+		<div class="ah-exec-log-json">${escapeHtml(JSON.stringify(output, null, 2))}</div>
+	`;
+	body.appendChild(item);
+	body.scrollTop = body.scrollHeight;
+}
+
+/* ==================== SECONDARY VIEWS ==================== */
+function renderWorkflowsView() {
+	const grid = $('#workflows-grid');
+	grid.innerHTML = '';
+	for (const wf of state.workflows) {
+		const card = document.createElement('div');
+		card.className = 'ah-card';
+		card.innerHTML = `
+			<div class="ah-card-top">
+				<div class="ah-card-title">${escapeHtml(wf.name)}</div>
+				<span class="ah-pill ${wf.active ? 'success' : 'neutral'}">${wf.active ? 'Active' : 'Inactive'}</span>
+			</div>
+			<div class="ah-card-meta">
+				${wf.nodes.length} nodes • ${wf.connections.length} connections<br/>
+				Updated ${new Date(wf.updatedAt).toLocaleString()}
+			</div>
+			<div class="ah-card-actions">
+				<button class="ah-btn-primary btn-open-wf">Open Editor</button>
+				<button class="ah-btn-ghost btn-del-wf">Delete</button>
+			</div>
+		`;
+		card.querySelector('.btn-open-wf').addEventListener('click', () => {
+			state.currentWorkflowId = wf.id;
+			state.nodeRunData = {};
+			renderNodes();
+			switchView('editor');
+		});
+		card.querySelector('.btn-del-wf').addEventListener('click', () => {
+			if (state.workflows.length <= 1) {
+				toast('At least one workflow must remain.', 'error');
+				return;
+			}
+			state.workflows = state.workflows.filter((w) => w.id !== wf.id);
+			if (state.currentWorkflowId === wf.id) state.currentWorkflowId = state.workflows[0].id;
+			saveToStorage();
+			renderWorkflowsView();
+			renderNodes();
+			toast('Workflow deleted', 'info');
+		});
+		grid.appendChild(card);
+	}
+}
+
+function renderExecutionsView() {
+	const list = $('#executions-list');
+	if (state.executions.length === 0) {
+		list.innerHTML = '<div style="padding:28px;text-align:center;color:var(--text-muted)">No executions recorded yet. Run a workflow from the Canvas Editor!</div>';
+		return;
+	}
+	list.innerHTML = '';
+	for (const ex of state.executions) {
+		const row = document.createElement('div');
+		row.className = 'ah-exec-row';
+		row.innerHTML = `
+			<div>
+				<strong>${escapeHtml(ex.workflowName)}</strong>
+				<div style="font-size:12px;color:var(--text-muted)">${new Date(ex.timestamp).toLocaleString()} • ${ex.nodeCount} nodes executed</div>
+			</div>
+			<div style="display:flex;align-items:center;gap:12px">
+				<span style="font-size:12.5px;color:var(--text-secondary)">${ex.durationMs}ms</span>
+				<span class="ah-pill ${ex.status === 'success' ? 'success' : 'error'}">${ex.status.toUpperCase()}</span>
+			</div>
+		`;
+		list.appendChild(row);
+	}
+}
+
+function renderCredentialsView() {
+	const grid = $('#credentials-list');
+	if (state.credentials.length === 0) {
+		grid.innerHTML = '<div class="ah-card"><div class="ah-card-meta">No credentials saved yet. Click <strong>+ Add Credential</strong> to store an API key or token locally.</div></div>';
+		return;
+	}
+	grid.innerHTML = '';
+	for (const cred of state.credentials) {
+		const card = document.createElement('div');
+		card.className = 'ah-card';
+		card.innerHTML = `
+			<div class="ah-card-top">
+				<div class="ah-card-title">🔑 ${escapeHtml(cred.name)}</div>
+				<span class="ah-pill neutral">${escapeHtml(cred.type)}</span>
+			</div>
+			<div class="ah-card-meta">Token: ••••••••••••${escapeHtml(cred.value.slice(-4))}</div>
+			<div class="ah-card-actions">
+				<button class="ah-btn-danger btn-del-cred">Remove</button>
+			</div>
+		`;
+		card.querySelector('.btn-del-cred').addEventListener('click', () => {
+			state.credentials = state.credentials.filter((c) => c.id !== cred.id);
+			saveToStorage();
+			renderCredentialsView();
+			toast('Credential removed', 'info');
+		});
+		grid.appendChild(card);
+	}
+}
+
+function renderTemplatesView() {
+	const grid = $('#templates-grid');
+	grid.innerHTML = '';
+	for (const tpl of TEMPLATES) {
+		const card = document.createElement('div');
+		card.className = 'ah-card';
+		card.innerHTML = `
+			<div class="ah-card-top">
+				<div class="ah-card-title">${escapeHtml(tpl.name)}</div>
+				<span class="ah-pill success">${escapeHtml(tpl.category)}</span>
+			</div>
+			<div class="ah-card-meta">${escapeHtml(tpl.description)}</div>
+			<div class="ah-card-actions">
+				<button class="ah-btn-primary btn-use-tpl">Use Template</button>
+			</div>
+		`;
+		card.querySelector('.btn-use-tpl').addEventListener('click', () => {
+			const wf = {
+				id: uid('wf'),
+				name: tpl.name,
+				active: false,
+				updatedAt: new Date().toISOString(),
+				nodes: structuredClone(tpl.nodes),
+				connections: structuredClone(tpl.connections),
+			};
+			state.workflows.unshift(wf);
+			state.currentWorkflowId = wf.id;
+			state.nodeRunData = {};
+			saveToStorage();
+			renderNodes();
+			switchView('editor');
+			toast(`Loaded template "${tpl.name}"`, 'success');
+		});
+		grid.appendChild(card);
+	}
+}
+
+/* ==================== INITIALIZATION & EVENTS ==================== */
+function createNewWorkflow() {
+	const wf = {
+		id: uid('wf'),
+		name: `Untitled Automation ${state.workflows.length + 1}`,
+		active: false,
+		updatedAt: new Date().toISOString(),
+		nodes: [
+			{
+				id: uid('node'),
+				type: 'manual-trigger',
+				name: 'Manual Trigger',
+				x: 120,
+				y: 190,
+				params: structuredClone(getNodeDef('manual-trigger').defaultParams),
+			},
+		],
+		connections: [],
+	};
+	state.workflows.unshift(wf);
+	state.currentWorkflowId = wf.id;
+	state.nodeRunData = {};
+	saveToStorage();
+	renderNodes();
+	switchView('editor');
+	$('#node-drawer').classList.remove('closed');
+	toast('New workflow created!', 'success');
+}
+
+function setupEvents() {
+	// Sidebar collapse
+	$('#btn-collapse-sidebar').addEventListener('click', () => {
+		$('#sidebar').classList.toggle('collapsed');
+	});
+
+	// Nav switching
+	$$('.ah-nav-item[data-view]').forEach((btn) => {
+		btn.addEventListener('click', () => switchView(btn.dataset.view));
+	});
+
+	// Theme toggle
+	const savedTheme = localStorage.getItem(STORAGE_KEYS.theme) || 'dark';
+	document.documentElement.setAttribute('data-theme', savedTheme);
+	$('#theme-label').textContent = savedTheme === 'dark' ? 'Light Mode' : 'Dark Mode';
+	$('#btn-theme-toggle').addEventListener('click', () => {
+		const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+		document.documentElement.setAttribute('data-theme', next);
+		localStorage.setItem(STORAGE_KEYS.theme, next);
+		$('#theme-label').textContent = next === 'dark' ? 'Light Mode' : 'Dark Mode';
+	});
+
+	// New workflow
+	$('#btn-new-workflow').addEventListener('click', createNewWorkflow);
+	$('#btn-new-workflow-page').addEventListener('click', createNewWorkflow);
+
+	// Workflow name & active toggle
+	$('#workflow-name-input').addEventListener('input', (e) => {
+		const wf = currentWorkflow();
+		wf.name = e.target.value;
+		wf.updatedAt = new Date().toISOString();
+		saveToStorage();
+	});
+
+	$('#workflow-active-toggle').addEventListener('change', (e) => {
+		const wf = currentWorkflow();
+		wf.active = e.target.checked;
+		$('#active-label').textContent = wf.active ? 'Active' : 'Inactive';
+		saveToStorage();
+		toast(wf.active ? 'Workflow Activated' : 'Workflow Deactivated', 'info');
+	});
+
+	$('#btn-save-workflow').addEventListener('click', () => {
+		saveToStorage();
+		toast('Workflow saved locally!', 'success');
+	});
+
+	// Node Library Drawer
+	$('#btn-add-node').addEventListener('click', () => {
+		$('#node-drawer').classList.toggle('closed');
+	});
+	$('#btn-close-node-drawer').addEventListener('click', () => {
+		$('#node-drawer').classList.add('closed');
+	});
+	$('#node-search-input').addEventListener('input', (e) => {
+		renderNodeCatalog(e.target.value);
+	});
+
+	// Execute Workflow
+	$('#btn-execute-workflow').addEventListener('click', executeCurrentWorkflow);
+
+	// Bottom Exec Drawer Toggle
+	$('#exec-drawer-toggle').addEventListener('click', () => {
+		$('#execution-drawer').classList.toggle('collapsed');
+	});
+
+	// Export / Import JSON
+	$('#btn-export-json').addEventListener('click', () => {
+		const wf = currentWorkflow();
+		const blob = new Blob([JSON.stringify(wf, null, 2)], { type: 'application/json' });
+		const a = document.createElement('a');
+		a.href = URL.createObjectURL(blob);
+		a.download = `${wf.name.toLowerCase().replace(/\s+/g, '-')}.json`;
+		a.click();
+		toast('Workflow JSON exported!', 'success');
+	});
+
+	$('#btn-import-json').addEventListener('click', () => $('#import-file-input').click());
+	$('#import-file-input').addEventListener('change', async (e) => {
+		const file = e.target.files?.[0];
+		if (!file) return;
+		try {
+			const data = JSON.parse(await file.text());
+			if (!Array.isArray(data.nodes)) throw new Error('Invalid workflow file');
+			const wf = {
+				id: uid('wf'),
+				name: data.name || 'Imported Automation',
+				active: false,
+				updatedAt: new Date().toISOString(),
+				nodes: data.nodes,
+				connections: data.connections || [],
+			};
+			state.workflows.unshift(wf);
+			state.currentWorkflowId = wf.id;
+			saveToStorage();
+			renderNodes();
+			toast('Workflow imported!', 'success');
+		} catch {
+			toast('Invalid JSON workflow file', 'error');
+		}
+		e.target.value = '';
+	});
+
+	// Canvas Pan & Zoom
+	const viewport = $('#canvas-viewport');
+	viewport.addEventListener('mousedown', (e) => {
+		if (e.target === viewport || e.target.id === 'canvas-world' || e.target.id === 'connections-layer') {
+			state.isPanning = true;
+			viewport.classList.add('panning');
+			state.panStart = { x: e.clientX - state.panX, y: e.clientY - state.panY };
+		}
+	});
+
+	window.addEventListener('mousemove', (e) => {
+		if (state.isPanning) {
+			state.panX = e.clientX - state.panStart.x;
+			state.panY = e.clientY - state.panStart.y;
+			applyCanvasTransform();
+		} else if (state.draggingNode) {
+			const dx = (e.clientX - state.draggingNode.startX) / state.zoom;
+			const dy = (e.clientY - state.draggingNode.startY) / state.zoom;
+			state.draggingNode.node.x = Math.round(state.draggingNode.origX + dx);
+			state.draggingNode.node.y = Math.round(state.draggingNode.origY + dy);
+			const nodeEl = $(`.ah-node[data-node-id="${state.draggingNode.node.id}"]`);
+			if (nodeEl) {
+				nodeEl.style.left = `${state.draggingNode.node.x}px`;
+				nodeEl.style.top = `${state.draggingNode.node.y}px`;
+			}
+			renderConnections();
+		} else if (state.connectingFrom) {
+			const rect = viewport.getBoundingClientRect();
+			state.tempMouse = {
+				x: (e.clientX - rect.left - state.panX) / state.zoom,
+				y: (e.clientY - rect.top - state.panY) / state.zoom,
+			};
+			renderConnections();
+		}
+	});
+
+	window.addEventListener('mouseup', () => {
+		if (state.isPanning) {
+			state.isPanning = false;
+			viewport.classList.remove('panning');
+		}
+		if (state.draggingNode) {
+			state.draggingNode = null;
+			saveToStorage();
+		}
+		if (state.connectingFrom) {
+			state.connectingFrom = null;
+			renderConnections();
+		}
+	});
+
+	viewport.addEventListener(
+		'wheel',
+		(e) => {
+			e.preventDefault();
+			const delta = e.deltaY < 0 ? 0.08 : -0.08;
+			state.zoom = Math.min(Math.max(state.zoom + delta, 0.45), 1.8);
+			applyCanvasTransform();
+		},
+		{ passive: false },
+	);
+
+	$('#btn-zoom-in').addEventListener('click', () => {
+		state.zoom = Math.min(state.zoom + 0.15, 1.8);
+		applyCanvasTransform();
+	});
+	$('#btn-zoom-out').addEventListener('click', () => {
+		state.zoom = Math.max(state.zoom - 0.15, 0.45);
+		applyCanvasTransform();
+	});
+	$('#btn-zoom-fit').addEventListener('click', () => {
+		state.zoom = 1;
+		state.panX = 40;
+		state.panY = 40;
+		applyCanvasTransform();
+	});
+	$('#btn-tidy-canvas').addEventListener('click', () => {
+		const wf = currentWorkflow();
+		wf.nodes.forEach((n, idx) => {
+			n.x = 80 + idx * 270;
+			n.y = 180;
+		});
+		saveToStorage();
+		renderNodes();
+		toast('Canvas tidied!', 'info');
+	});
+
+	// Node Inspector Modal events
+	$('#btn-close-node-modal').addEventListener('click', closeNodeModal);
+	$('#node-modal-backdrop').addEventListener('click', (e) => {
+		if (e.target.id === 'node-modal-backdrop') closeNodeModal();
+	});
+	$('#modal-node-name').addEventListener('input', (e) => {
+		const wf = currentWorkflow();
+		const node = wf.nodes.find((n) => n.id === state.inspectingNodeId);
+		if (node) {
+			node.name = e.target.value;
+			saveToStorage();
+			renderNodes();
+		}
+	});
+	$('#btn-delete-node').addEventListener('click', () => {
+		const wf = currentWorkflow();
+		const id = state.inspectingNodeId;
+		wf.nodes = wf.nodes.filter((n) => n.id !== id);
+		wf.connections = wf.connections.filter((c) => c.from !== id && c.to !== id);
+		saveToStorage();
+		closeNodeModal();
+		toast('Node deleted', 'info');
+	});
+	$('#btn-test-node').addEventListener('click', async () => {
+		const wf = currentWorkflow();
+		const node = wf.nodes.find((n) => n.id === state.inspectingNodeId);
+		if (!node) return;
+		const inConn = wf.connections.find((c) => c.to === node.id);
+		const prevOutput = inConn ? state.nodeRunData[inConn.from]?.output || {} : {};
+		$('#modal-output-json').textContent = 'Running step...';
+		try {
+			const res = await executeSingleNode(node, prevOutput);
+			state.nodeRunData[node.id] = { status: 'success', input: prevOutput, output: res.output, durationMs: res.durationMs };
+			$('#modal-output-json').textContent = JSON.stringify(res.output, null, 2);
+			renderNodes();
+			toast(`Step succeeded in ${res.durationMs}ms`, 'success');
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			state.nodeRunData[node.id] = { status: 'error', input: prevOutput, output: { error: msg }, durationMs: 0 };
+			$('#modal-output-json').textContent = JSON.stringify({ error: msg }, null, 2);
+			renderNodes();
+			toast(`Step failed: ${msg}`, 'error');
+		}
+	});
+
+	// Credentials Modal
+	$('#btn-add-credential').addEventListener('click', () => $('#cred-modal-backdrop').classList.remove('hidden'));
+	$('#btn-close-cred-modal').addEventListener('click', () => $('#cred-modal-backdrop').classList.add('hidden'));
+	$('#cred-form').addEventListener('submit', (e) => {
+		e.preventDefault();
+		state.credentials.push({
+			id: uid('cred'),
+			name: $('#cred-name').value.trim(),
+			type: $('#cred-type').value,
+			value: $('#cred-value').value.trim(),
+		});
+		saveToStorage();
+		renderCredentialsView();
+		$('#cred-form').reset();
+		$('#cred-modal-backdrop').classList.add('hidden');
+		toast('Credential saved!', 'success');
+	});
+
+	// Clear Executions
+	$('#btn-clear-executions').addEventListener('click', () => {
+		state.executions = [];
+		saveToStorage();
+		renderExecutionsView();
+		toast('Execution history cleared', 'info');
+	});
+}
+
+// Boot
+loadFromStorage();
+setupEvents();
+renderNodeCatalog();
+renderNodes();
+applyCanvasTransform();
+updateBadges();
