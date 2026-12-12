@@ -7,6 +7,8 @@ const STORAGE_KEYS = {
 	credentials: 'ah_credentials_v2',
 	variables: 'ah_variables_v2',
 	theme: 'ah_theme_v1',
+	users: 'ah_users_v1',
+	session: 'ah_session_v1',
 };
 
 const state = {
@@ -15,6 +17,8 @@ const state = {
 	executions: [],
 	credentials: [],
 	variables: [],
+	users: [],
+	currentUser: null,
 	nodeRunData: {},
 	selectedNodeId: null,
 	inspectingNodeId: null,
@@ -108,11 +112,15 @@ function loadFromStorage() {
 		state.executions = JSON.parse(localStorage.getItem(STORAGE_KEYS.executions) || '[]');
 		state.credentials = JSON.parse(localStorage.getItem(STORAGE_KEYS.credentials) || '[]');
 		state.variables = JSON.parse(localStorage.getItem(STORAGE_KEYS.variables) || '[]');
+		state.users = JSON.parse(localStorage.getItem(STORAGE_KEYS.users) || '[]');
+		state.currentUser = JSON.parse(localStorage.getItem(STORAGE_KEYS.session) || 'null');
 	} catch {
 		state.workflows = [];
 		state.executions = [];
 		state.credentials = [];
 		state.variables = [];
+		state.users = [];
+		state.currentUser = null;
 	}
 
 	if (state.variables.length === 0) {
@@ -142,6 +150,86 @@ function loadFromStorage() {
 function updateBadges() {
 	$('#badge-workflows').textContent = String(state.workflows.length);
 	$('#badge-executions').textContent = String(state.executions.length);
+}
+
+/* ==================== DAY / NIGHT THEME & AUTH ==================== */
+function applyTheme(theme) {
+	const resolved = theme === 'light' ? 'light' : 'dark';
+	document.documentElement.setAttribute('data-theme', resolved);
+	localStorage.setItem(STORAGE_KEYS.theme, resolved);
+
+	$('#btn-theme-day')?.classList.toggle('active', resolved === 'light');
+	$('#btn-theme-night')?.classList.toggle('active', resolved === 'dark');
+
+	const topbarBtn = $('#btn-topbar-theme');
+	if (topbarBtn) {
+		topbarBtn.textContent = resolved === 'light' ? '☀️ Day' : '🌙 Night';
+	}
+}
+
+async function hashPassword(password) {
+	const bytes = new TextEncoder().encode(String(password));
+	const digest = await crypto.subtle.digest('SHA-256', bytes);
+	return Array.from(new Uint8Array(digest))
+		.map((b) => b.toString(16).padStart(2, '0'))
+		.join('');
+}
+
+function setAuthTab(mode = 'signin') {
+	const isSignup = mode === 'signup';
+	$('#tab-signin')?.classList.toggle('active', !isSignup);
+	$('#tab-signup')?.classList.toggle('active', isSignup);
+	$('#signin-form')?.classList.toggle('hidden', isSignup);
+	$('#signup-form')?.classList.toggle('hidden', !isSignup);
+	$('#signin-error')?.classList.add('hidden');
+	$('#signup-error')?.classList.add('hidden');
+}
+
+function openAuthModal(mode = 'signin') {
+	setAuthTab(mode);
+	$('#auth-modal-backdrop')?.classList.remove('hidden');
+	const targetInput = mode === 'signup' ? $('#signup-name') : $('#signin-email');
+	setTimeout(() => targetInput?.focus(), 40);
+}
+
+function closeAuthModal() {
+	$('#auth-modal-backdrop')?.classList.add('hidden');
+}
+
+function signOutUser() {
+	state.currentUser = null;
+	localStorage.removeItem(STORAGE_KEYS.session);
+	renderAuthState();
+	toast('Signed out successfully', 'info');
+}
+
+function renderAuthState() {
+	const user = state.currentUser;
+	const initial = user ? (user.name || user.email || 'U').trim().charAt(0).toUpperCase() : 'G';
+
+	// Sidebar
+	if ($('#sidebar-user-avatar')) $('#sidebar-user-avatar').textContent = initial;
+	if ($('#sidebar-user-name')) $('#sidebar-user-name').textContent = user ? user.name : 'Guest Mode';
+	if ($('#sidebar-user-sub')) $('#sidebar-user-sub').textContent = user ? user.email : 'Click to Sign In / Up';
+	$('#sidebar-auth-actions')?.classList.toggle('hidden', Boolean(user));
+	$('#btn-sidebar-signout')?.classList.toggle('hidden', !user);
+
+	// Topbar
+	$('#topbar-auth-group')?.classList.toggle('hidden', Boolean(user));
+	$('#topbar-user-badge')?.classList.toggle('hidden', !user);
+	if ($('#topbar-user-avatar')) $('#topbar-user-avatar').textContent = initial;
+	if ($('#topbar-user-name')) $('#topbar-user-name').textContent = user ? user.name : 'Guest';
+
+	// Settings view
+	const summary = $('#settings-account-summary');
+	if (summary) {
+		summary.innerHTML = user
+			? `<strong>Signed in as:</strong> ${escapeHtml(user.name)} (${escapeHtml(user.email)})`
+			: 'Currently browsing in <strong>Guest mode</strong>. Sign up or sign in to save your personal profile.';
+	}
+	$('#btn-settings-signin')?.classList.toggle('hidden', Boolean(user));
+	$('#btn-settings-signup')?.classList.toggle('hidden', Boolean(user));
+	$('#btn-settings-signout')?.classList.toggle('hidden', !user);
 }
 
 /* ==================== VIEW NAVIGATION ==================== */
@@ -911,15 +999,114 @@ function setupEvents() {
 	$('#btn-collapse-sidebar').addEventListener('click', () => $('#sidebar').classList.toggle('collapsed'));
 	$$('.ah-nav-item[data-view]').forEach((btn) => btn.addEventListener('click', () => switchView(btn.dataset.view)));
 
-	// Theme toggle
-	const savedTheme = localStorage.getItem(STORAGE_KEYS.theme) || 'dark';
-	document.documentElement.setAttribute('data-theme', savedTheme);
-	$('#theme-label').textContent = savedTheme === 'dark' ? 'Light Mode' : 'Dark Mode';
-	$('#btn-theme-toggle').addEventListener('click', () => {
+	// Day / Night Mode controls
+	applyTheme(localStorage.getItem(STORAGE_KEYS.theme) || 'dark');
+	$('#btn-theme-day')?.addEventListener('click', () => {
+		applyTheme('light');
+		toast('Switched to Day Mode ☀️', 'info');
+	});
+	$('#btn-theme-night')?.addEventListener('click', () => {
+		applyTheme('dark');
+		toast('Switched to Night Mode 🌙', 'info');
+	});
+	const toggleDayNight = () => {
 		const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-		document.documentElement.setAttribute('data-theme', next);
-		localStorage.setItem(STORAGE_KEYS.theme, next);
-		$('#theme-label').textContent = next === 'dark' ? 'Light Mode' : 'Dark Mode';
+		applyTheme(next);
+		toast(next === 'light' ? 'Switched to Day Mode ☀️' : 'Switched to Night Mode 🌙', 'info');
+	};
+	$('#btn-topbar-theme')?.addEventListener('click', toggleDayNight);
+	$('#btn-settings-theme')?.addEventListener('click', toggleDayNight);
+
+	// Sign In / Sign Up Modal controls
+	$('#btn-open-signin')?.addEventListener('click', () => openAuthModal('signin'));
+	$('#btn-open-signup')?.addEventListener('click', () => openAuthModal('signup'));
+	$('#btn-sidebar-signin')?.addEventListener('click', () => openAuthModal('signin'));
+	$('#btn-sidebar-signup')?.addEventListener('click', () => openAuthModal('signup'));
+	$('#btn-settings-signin')?.addEventListener('click', () => openAuthModal('signin'));
+	$('#btn-settings-signup')?.addEventListener('click', () => openAuthModal('signup'));
+	$('#sidebar-user-card')?.addEventListener('click', () => {
+		if (!state.currentUser) openAuthModal('signin');
+		else switchView('settings');
+	});
+
+	$('#btn-topbar-signout')?.addEventListener('click', signOutUser);
+	$('#btn-sidebar-signout')?.addEventListener('click', signOutUser);
+	$('#btn-settings-signout')?.addEventListener('click', signOutUser);
+
+	$('#btn-close-auth-modal')?.addEventListener('click', closeAuthModal);
+	$('#auth-modal-backdrop')?.addEventListener('click', (e) => {
+		if (e.target.id === 'auth-modal-backdrop') closeAuthModal();
+	});
+	$('#tab-signin')?.addEventListener('click', () => setAuthTab('signin'));
+	$('#tab-signup')?.addEventListener('click', () => setAuthTab('signup'));
+	$('#link-to-signup')?.addEventListener('click', () => setAuthTab('signup'));
+	$('#link-to-signin')?.addEventListener('click', () => setAuthTab('signin'));
+
+	// Handle Sign Up submission
+	$('#signup-form')?.addEventListener('submit', async (e) => {
+		e.preventDefault();
+		const errEl = $('#signup-error');
+		errEl.classList.add('hidden');
+
+		const name = $('#signup-name').value.trim();
+		const email = $('#signup-email').value.trim().toLowerCase();
+		const password = $('#signup-password').value;
+		const confirm = $('#signup-confirm').value;
+
+		if (!name) {
+			errEl.textContent = 'Please enter your full name.';
+			return errEl.classList.remove('hidden');
+		}
+		if (password.length < 6) {
+			errEl.textContent = 'Password must be at least 6 characters.';
+			return errEl.classList.remove('hidden');
+		}
+		if (password !== confirm) {
+			errEl.textContent = 'Passwords do not match.';
+			return errEl.classList.remove('hidden');
+		}
+		if (state.users.some((u) => u.email === email)) {
+			errEl.textContent = 'An account with this email already exists. Please Sign In.';
+			return errEl.classList.remove('hidden');
+		}
+
+		const passwordHash = await hashPassword(password);
+		const newUser = { id: uid('usr'), name, email, passwordHash, createdAt: new Date().toISOString() };
+		state.users.push(newUser);
+		localStorage.setItem(STORAGE_KEYS.users, JSON.stringify(state.users));
+
+		state.currentUser = { id: newUser.id, name: newUser.name, email: newUser.email };
+		localStorage.setItem(STORAGE_KEYS.session, JSON.stringify(state.currentUser));
+
+		$('#signup-form').reset();
+		closeAuthModal();
+		renderAuthState();
+		toast(`Welcome to Automation Helper, ${name}!`, 'success');
+	});
+
+	// Handle Sign In submission
+	$('#signin-form')?.addEventListener('submit', async (e) => {
+		e.preventDefault();
+		const errEl = $('#signin-error');
+		errEl.classList.add('hidden');
+
+		const email = $('#signin-email').value.trim().toLowerCase();
+		const password = $('#signin-password').value;
+		const passwordHash = await hashPassword(password);
+
+		const matched = state.users.find((u) => u.email === email && u.passwordHash === passwordHash);
+		if (!matched) {
+			errEl.textContent = 'Invalid email or password. Please check your credentials or Sign Up.';
+			return errEl.classList.remove('hidden');
+		}
+
+		state.currentUser = { id: matched.id, name: matched.name, email: matched.email };
+		localStorage.setItem(STORAGE_KEYS.session, JSON.stringify(state.currentUser));
+
+		$('#signin-form').reset();
+		closeAuthModal();
+		renderAuthState();
+		toast(`Welcome back, ${matched.name}!`, 'success');
 	});
 
 	$('#btn-new-workflow').addEventListener('click', createNewWorkflow);
@@ -1198,6 +1385,7 @@ function setupEvents() {
 // Boot
 loadFromStorage();
 setupEvents();
+renderAuthState();
 renderNodeCatalog();
 renderNodes();
 applyCanvasTransform();

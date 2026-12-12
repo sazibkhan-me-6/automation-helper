@@ -69,17 +69,28 @@
 			</nav>
 
 			<div class="ah-sidebar-footer">
-				<button id="btn-theme-toggle" class="ah-nav-item" title="Switch Dark / Light Theme">
-					<svg id="theme-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
-					<span class="ah-nav-label" id="theme-label">Light Mode</span>
-				</button>
-				<div class="ah-user-pill">
-					<div class="ah-avatar">S</div>
+				<div class="ah-theme-segmented" role="group" aria-label="Theme mode">
+					<button type="button" id="btn-theme-day" class="ah-theme-seg-btn" data-theme-target="light" title="Day Mode">
+						<span>☀️</span>
+						<span class="ah-nav-label">Day</span>
+					</button>
+					<button type="button" id="btn-theme-night" class="ah-theme-seg-btn active" data-theme-target="dark" title="Night Mode">
+						<span>🌙</span>
+						<span class="ah-nav-label">Night</span>
+					</button>
+				</div>
+				<div id="sidebar-user-card" class="ah-user-pill">
+					<div id="sidebar-user-avatar" class="ah-avatar">G</div>
 					<div class="ah-user-meta ah-nav-label">
-						<div class="ah-user-name">Personal Studio</div>
-						<div class="ah-user-plan">Automation Helper v1.0</div>
+						<div id="sidebar-user-name" class="ah-user-name">Guest Mode</div>
+						<div id="sidebar-user-sub" class="ah-user-plan">Click to Sign In / Up</div>
 					</div>
 				</div>
+				<div id="sidebar-auth-actions" class="ah-sidebar-auth-btns ah-nav-label">
+					<button type="button" id="btn-sidebar-signin" class="ah-btn-secondary ah-mini-btn">Sign In</button>
+					<button type="button" id="btn-sidebar-signup" class="ah-btn-primary ah-mini-btn">Sign Up</button>
+				</div>
+				<button type="button" id="btn-sidebar-signout" class="ah-btn-ghost ah-mini-btn ah-nav-label hidden">Sign Out</button>
 			</div>
 		</aside>
 
@@ -111,6 +122,17 @@
 						<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
 						<span>Execute Workflow</span>
 					</button>
+					<span class="ah-ctrl-sep"></span>
+					<button id="btn-topbar-theme" class="ah-btn-ghost ah-theme-pill-btn" title="Switch Day / Night Mode">🌙 Night</button>
+					<div id="topbar-auth-group" class="ah-topbar-auth">
+						<button id="btn-open-signin" class="ah-btn-ghost">Sign In</button>
+						<button id="btn-open-signup" class="ah-btn-secondary">Sign Up</button>
+					</div>
+					<div id="topbar-user-badge" class="ah-topbar-user hidden">
+						<span id="topbar-user-avatar" class="ah-avatar ah-avatar-sm">U</span>
+						<span id="topbar-user-name" class="ah-topbar-username">User</span>
+						<button id="btn-topbar-signout" class="ah-btn-ghost ah-xs-btn" title="Sign Out">Sign Out</button>
+					</div>
 				</div>
 			</header>
 
@@ -240,6 +262,16 @@
 				</div>
 				<div class="ah-cards-grid">
 					<div class="ah-card">
+						<div class="ah-card-title">Account &amp; Appearance</div>
+						<div id="settings-account-summary" class="ah-card-meta">Currently browsing in Guest mode.</div>
+						<div class="ah-card-actions">
+							<button id="btn-settings-signin" class="ah-btn-secondary">Sign In</button>
+							<button id="btn-settings-signup" class="ah-btn-primary">Sign Up</button>
+							<button id="btn-settings-signout" class="ah-btn-danger hidden">Sign Out</button>
+							<button id="btn-settings-theme" class="ah-btn-ghost">Switch Day / Night</button>
+						</div>
+					</div>
+					<div class="ah-card">
 						<div class="ah-card-title">Instance Information</div>
 						<div class="ah-card-meta">
 							<strong>Software:</strong> Automation Helper Studio v2.0<br/>
@@ -328,6 +360,69 @@
 				</label>
 				<div class="ah-form-footer">
 					<button type="submit" class="ah-btn-primary">Save Credential</button>
+				</div>
+			</form>
+		</div>
+	</div>
+
+	<!-- Sign In / Sign Up Modal -->
+	<div id="auth-modal-backdrop" class="ah-modal-backdrop hidden">
+		<div class="ah-small-modal ah-auth-modal">
+			<div class="ah-modal-header">
+				<div class="ah-auth-brand">
+					<img src="/assets/ah-logo-icon.svg" alt="Automation Helper" class="ah-auth-logo" />
+					<div>
+						<h3>Automation Helper</h3>
+						<span class="ah-auth-sub">Personal Workflow Studio</span>
+					</div>
+				</div>
+				<button id="btn-close-auth-modal" class="ah-icon-btn" aria-label="Close">✕</button>
+			</div>
+
+			<div class="ah-auth-tabs" role="tablist">
+				<button type="button" id="tab-signin" class="ah-auth-tab active" data-auth-tab="signin">Sign In</button>
+				<button type="button" id="tab-signup" class="ah-auth-tab" data-auth-tab="signup">Sign Up</button>
+			</div>
+
+			<!-- Sign In Form -->
+			<form id="signin-form" class="ah-params-form">
+				<label class="ah-field">
+					<span>Email Address</span>
+					<input id="signin-email" type="email" required placeholder="you@example.com" autocomplete="email" />
+				</label>
+				<label class="ah-field">
+					<span>Password</span>
+					<input id="signin-password" type="password" required placeholder="Enter your password" autocomplete="current-password" />
+				</label>
+				<div id="signin-error" class="ah-form-error hidden"></div>
+				<button type="submit" class="ah-btn-primary ah-full-btn">Sign In to Studio</button>
+				<div class="ah-auth-switch-hint">
+					Don't have an account? <button type="button" class="ah-link-btn" id="link-to-signup">Create one now</button>
+				</div>
+			</form>
+
+			<!-- Sign Up Form -->
+			<form id="signup-form" class="ah-params-form hidden">
+				<label class="ah-field">
+					<span>Full Name</span>
+					<input id="signup-name" type="text" required placeholder="e.g., Sazib Khan" autocomplete="name" />
+				</label>
+				<label class="ah-field">
+					<span>Email Address</span>
+					<input id="signup-email" type="email" required placeholder="you@example.com" autocomplete="email" />
+				</label>
+				<label class="ah-field">
+					<span>Password</span>
+					<input id="signup-password" type="password" required minlength="6" placeholder="At least 6 characters" autocomplete="new-password" />
+				</label>
+				<label class="ah-field">
+					<span>Confirm Password</span>
+					<input id="signup-confirm" type="password" required minlength="6" placeholder="Re-enter password" autocomplete="new-password" />
+				</label>
+				<div id="signup-error" class="ah-form-error hidden"></div>
+				<button type="submit" class="ah-btn-primary ah-full-btn">Create Account</button>
+				<div class="ah-auth-switch-hint">
+					Already have an account? <button type="button" class="ah-link-btn" id="link-to-signin">Sign In</button>
 				</div>
 			</form>
 		</div>
