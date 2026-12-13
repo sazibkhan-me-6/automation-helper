@@ -1,5 +1,5 @@
 import { executeSingleNode, normalizeImportedWorkflow, runWorkflow } from './engine.js';
-import { getNodeDef, NODE_CATALOG, TEMPLATES } from './nodes.js';
+import { getNodeDef, NODE_CATALOG, SERVICE_DIRECTORY, TEMPLATES } from './nodes.js';
 
 const STORAGE_KEYS = {
 	workflows: 'ah_workflows_v2',
@@ -241,6 +241,7 @@ function switchView(viewName) {
 	$(`#view-${viewName}`)?.classList.add('active');
 	$('#editor-header').style.display = viewName === 'editor' ? 'flex' : 'none';
 
+	if (viewName === 'services') renderServicesHub();
 	if (viewName === 'workflows') renderWorkflowsView();
 	if (viewName === 'executions') renderExecutionsView();
 	if (viewName === 'credentials') renderCredentialsView();
@@ -521,6 +522,18 @@ function deleteNodeById(id) {
 	toast('Node deleted', 'info');
 }
 
+function updateModalPdfDownload(output) {
+	const dlBtn = $('#modal-pdf-download');
+	if (!dlBtn) return;
+	if (output?.downloadDataUri) {
+		dlBtn.href = output.downloadDataUri;
+		dlBtn.download = output.fileName || 'automation-report.pdf';
+		dlBtn.classList.remove('hidden');
+	} else {
+		dlBtn.classList.add('hidden');
+	}
+}
+
 async function runSingleNodeById(nodeId) {
 	const wf = currentWorkflow();
 	const node = wf.nodes.find((n) => n.id === nodeId);
@@ -535,6 +548,7 @@ async function runSingleNodeById(nodeId) {
 		renderNodes();
 		if (state.inspectingNodeId === node.id) {
 			$('#modal-output-json').textContent = JSON.stringify(res.output, null, 2);
+			updateModalPdfDownload(res.output);
 		}
 		toast(`"${node.name}" succeeded in ${res.durationMs}ms`, 'success');
 	} catch (err) {
@@ -543,6 +557,7 @@ async function runSingleNodeById(nodeId) {
 		renderNodes();
 		if (state.inspectingNodeId === node.id) {
 			$('#modal-output-json').textContent = JSON.stringify({ error: msg }, null, 2);
+			updateModalPdfDownload(null);
 		}
 		toast(`"${node.name}" failed: ${msg}`, 'error');
 	}
@@ -652,6 +667,7 @@ function openNodeModal(nodeId) {
 	$('#modal-output-json').textContent = currOutput
 		? JSON.stringify(currOutput, null, 2)
 		: 'Click "Test Step" to execute this node and inspect live JSON output.';
+	updateModalPdfDownload(currOutput);
 
 	const form = $('#modal-params-form');
 	form.innerHTML = '';
@@ -785,6 +801,114 @@ function appendExecLog(name, status, durationMs, output) {
 	`;
 	body.appendChild(item);
 	body.scrollTop = body.scrollHeight;
+}
+
+/* ==================== SERVICES HUB (15 CORE SERVICES) ==================== */
+const serviceTestCache = {};
+
+async function testSingleService(svc) {
+	const def = getNodeDef(svc.nodeType);
+	const sampleInput = {
+		user: 'Sazib',
+		name: 'Tariq Hasan',
+		email: 'tariq@business.io',
+		topic: 'Monthly Automation Report',
+		message: 'Great service! I want to track my order #ORD-5021.',
+		priority: 'high',
+		items: [120, 45, 300, 120, 85],
+	};
+	const testNode = {
+		id: `test_${svc.id}`,
+		type: def.type,
+		name: svc.title,
+		params: structuredClone(def.defaultParams || {}),
+	};
+	const res = await executeSingleNode(testNode, sampleInput, { vars: getVarsMap(), credentials: state.credentials });
+	serviceTestCache[svc.id] = { status: 'PASS', durationMs: res.durationMs, output: res.output };
+	return serviceTestCache[svc.id];
+}
+
+function renderServicesHub() {
+	const grid = $('#services-hub-grid');
+	if (!grid) return;
+	grid.innerHTML = '';
+
+	for (const svc of SERVICE_DIRECTORY) {
+		const cached = serviceTestCache[svc.id];
+		const card = document.createElement('div');
+		card.className = 'ah-card';
+		card.innerHTML = `
+			<div class="ah-card-top">
+				<div style="display:flex;align-items:center;gap:10px;">
+					<div class="ah-catalog-icon" style="background:${svc.color}">${svc.icon}</div>
+					<div>
+						<div class="ah-card-title">${escapeHtml(svc.title)}</div>
+						<div style="font-size:12px;color:#22d3ee;font-weight:600">${escapeHtml(svc.bnTitle)}</div>
+					</div>
+				</div>
+				<span class="ah-pill ${cached ? (cached.status === 'PASS' ? 'success' : 'error') : 'neutral'}">
+					${cached ? (cached.status === 'PASS' ? `✓ ${cached.durationMs}ms` : '✕ FAIL') : 'Ready'}
+				</span>
+			</div>
+			<div class="ah-card-meta">${escapeHtml(svc.description)}</div>
+			${cached ? `<pre class="ah-json-viewer" style="max-height:95px;padding:8px;border-radius:8px;background:var(--bg-input);font-size:11px;">${escapeHtml(JSON.stringify(cached.output, null, 2).slice(0, 320))}</pre>` : ''}
+			<div class="ah-card-actions">
+				<button class="ah-btn-primary btn-add-svc">+ Add to Canvas</button>
+				<button class="ah-btn-secondary btn-test-svc">▶ Test Service</button>
+			</div>
+		`;
+
+		card.querySelector('.btn-add-svc').addEventListener('click', () => {
+			const def = getNodeDef(svc.nodeType);
+			addNodeToCanvas(def);
+			switchView('editor');
+		});
+
+		card.querySelector('.btn-test-svc').addEventListener('click', async () => {
+			try {
+				await testSingleService(svc);
+				toast(`${svc.title} passed!`, 'success');
+			} catch (err) {
+				serviceTestCache[svc.id] = { status: 'FAIL', durationMs: 0, output: { error: err instanceof Error ? err.message : String(err) } };
+				toast(`${svc.title} failed!`, 'error');
+			}
+			renderServicesHub();
+		});
+
+		grid.appendChild(card);
+	}
+}
+
+/* ==================== LIVE WORKFLOW SCHEDULER ==================== */
+const activeTimers = new Map();
+
+function syncSchedulers() {
+	for (const timerId of activeTimers.values()) clearInterval(timerId);
+	activeTimers.clear();
+
+	for (const wf of state.workflows) {
+		if (!wf.active) continue;
+		const schedNode = wf.nodes.find((n) => n.type === 'schedule-trigger' && n.params?.autoRunEnabled !== 'false');
+		if (!schedNode) continue;
+
+		const secs = Math.max(10, Number(schedNode.params?.intervalSeconds) || 30);
+		const timerId = setInterval(async () => {
+			const { logs } = await runWorkflow(wf, {}, { vars: getVarsMap(), credentials: state.credentials });
+			state.executions.unshift({
+				id: uid('exec'),
+				workflowId: wf.id,
+				workflowName: `${wf.name} (Scheduled)`,
+				status: logs.some((l) => l.status === 'error') ? 'error' : 'success',
+				durationMs: logs.reduce((s, l) => s + l.durationMs, 0),
+				nodeCount: logs.length,
+				logs,
+				timestamp: new Date().toISOString(),
+			});
+			saveToStorage();
+			toast(`Scheduled run completed for "${wf.name}"`, 'info');
+		}, secs * 1000);
+		activeTimers.set(wf.id, timerId);
+	}
 }
 
 /* ==================== SECONDARY VIEWS ==================== */
@@ -1124,6 +1248,7 @@ function setupEvents() {
 		wf.active = e.target.checked;
 		$('#active-label').textContent = wf.active ? 'Active' : 'Inactive';
 		saveToStorage();
+		syncSchedulers();
 		toast(wf.active ? 'Workflow Activated' : 'Workflow Deactivated', 'info');
 	});
 
@@ -1380,6 +1505,25 @@ function setupEvents() {
 		renderExecutionsView();
 		toast('Execution history cleared', 'info');
 	});
+
+	$('#btn-test-all-services')?.addEventListener('click', async () => {
+		const btn = $('#btn-test-all-services');
+		btn.disabled = true;
+		btn.textContent = 'Testing all 15 services...';
+		let passed = 0;
+		for (const svc of SERVICE_DIRECTORY) {
+			try {
+				await testSingleService(svc);
+				passed += 1;
+			} catch (err) {
+				serviceTestCache[svc.id] = { status: 'FAIL', durationMs: 0, output: { error: err instanceof Error ? err.message : String(err) } };
+			}
+			renderServicesHub();
+		}
+		btn.disabled = false;
+		btn.textContent = '▶ Test All 15 Services';
+		toast(`Verified ${passed}/${SERVICE_DIRECTORY.length} automation services!`, passed === SERVICE_DIRECTORY.length ? 'success' : 'error');
+	});
 }
 
 // Boot
@@ -1390,3 +1534,4 @@ renderNodeCatalog();
 renderNodes();
 applyCanvasTransform();
 updateBadges();
+syncSchedulers();
