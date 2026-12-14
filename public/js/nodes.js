@@ -1,3 +1,7 @@
+import { INTEGRATION_CATEGORIES, INTEGRATION_NODES } from './integrations.js';
+
+export { INTEGRATION_CATEGORIES, INTEGRATION_NODES };
+
 export const SERVICE_DIRECTORY = [
 	{
 		id: 'svc-ai-automation',
@@ -892,6 +896,23 @@ export const NODE_CATALOG = [
 		defaultParams: { errorMessage: 'Validation failed: required field missing.' },
 		fields: [{ key: 'errorMessage', label: 'Error Message', type: 'text' }],
 	},
+	...INTEGRATION_NODES,
+];
+
+export const INTEGRATION_DIRECTORY = [
+	...INTEGRATION_NODES,
+	{ type: 'google-sheets', name: 'Google Sheets', category: 'Google Workspace', icon: '📗', color: 'linear-gradient(135deg,#16a34a,#15803d)', subtitle: 'Spreadsheet & Data' },
+	{ type: 'telegram-send', name: 'Telegram', category: 'Social Media & Communication', icon: '✈️', color: 'linear-gradient(135deg,#229ed9,#0284c7)', subtitle: 'Bot & Messaging' },
+	{ type: 'whatsapp-send', name: 'WhatsApp Business Cloud', category: 'Social Media & Communication', icon: '📱', color: 'linear-gradient(135deg,#22c55e,#16a34a)', subtitle: 'Customer Messaging' },
+	{ type: 'discord-send', name: 'Discord', category: 'Social Media & Communication', icon: '🎮', color: 'linear-gradient(135deg,#5865f2,#4f46e5)', subtitle: 'Community Management' },
+	{ type: 'slack-send', name: 'Slack', category: 'Social Media & Communication', icon: '💬', color: 'linear-gradient(135deg,#e11d48,#9333ea)', subtitle: 'Team Communication' },
+	{ type: 'postgres-sql', name: 'PostgreSQL', category: 'Database & Data Storage', icon: '🐘', color: 'linear-gradient(135deg,#1e40af,#1d4ed8)', subtitle: 'Database' },
+	{ type: 'int-ms-sqlserver', name: 'Microsoft SQL Server', category: 'Database & Data Storage', icon: '🗄️', color: 'linear-gradient(135deg,#b91c1c,#7f1d1d)', subtitle: 'Database' },
+	{ type: 'int-google-bigquery', name: 'Google BigQuery', category: 'Database & Data Storage', icon: '🔍', color: 'linear-gradient(135deg,#2563eb,#06b6d4)', subtitle: 'Analytics' },
+	{ type: 'int-google-cloud-storage', name: 'Google Cloud Storage', category: 'Database & Data Storage', icon: '🪣', color: 'linear-gradient(135deg,#0284c7,#3b82f6)', subtitle: 'Cloud Storage' },
+	{ type: 'int-ms-onedrive', name: 'OneDrive', category: 'Database & Data Storage', icon: '☁️', color: 'linear-gradient(135deg,#0369a1,#0ea5e9)', subtitle: 'File Storage' },
+	{ type: 'notion-action', name: 'Notion', category: 'Project Management & Productivity', icon: '📓', color: 'linear-gradient(135deg,#334155,#1e293b)', subtitle: 'Workspace' },
+	{ type: 'github-action', name: 'GitHub', category: 'Developer Tools & Website Development', icon: '🐙', color: 'linear-gradient(135deg,#1f2937,#111827)', subtitle: 'Code Repository' },
 ];
 
 export function getNodeDef(type) {

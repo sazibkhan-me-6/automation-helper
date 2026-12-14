@@ -1586,3 +1586,50 @@ body {
 [data-theme='light'] .ah-link-btn {
 	color: #0284c7;
 }
+
+/* ==================== Integrations Directory UI ==================== */
+.ah-search-pill {
+	padding: 8px 14px;
+	border-radius: 9px;
+	border: 1px solid var(--border-strong);
+	background: var(--bg-input);
+	color: var(--text-primary);
+	font-size: 13px;
+	width: 240px;
+}
+
+.ah-search-pill:focus {
+	outline: none;
+	border-color: #7c3aed;
+}
+
+.ah-cat-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-bottom: 20px;
+}
+
+.ah-cat-tab {
+	border: 1px solid var(--border-strong);
+	background: var(--bg-surface);
+	color: var(--text-secondary);
+	padding: 7px 13px;
+	border-radius: 99px;
+	font-family: inherit;
+	font-size: 12.5px;
+	font-weight: 600;
+	cursor: pointer;
+	transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.ah-cat-tab:hover {
+	color: var(--text-primary);
+	border-color: #7c3aed;
+}
+
+.ah-cat-tab.active {
+	background: var(--accent-gradient);
+	border-color: transparent;
+	color: #fff;
+}

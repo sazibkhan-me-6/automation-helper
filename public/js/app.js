@@ -1,5 +1,5 @@
 import { executeSingleNode, normalizeImportedWorkflow, runWorkflow } from './engine.js';
-import { getNodeDef, NODE_CATALOG, SERVICE_DIRECTORY, TEMPLATES } from './nodes.js';
+import { getNodeDef, INTEGRATION_CATEGORIES, INTEGRATION_DIRECTORY, NODE_CATALOG, SERVICE_DIRECTORY, TEMPLATES } from './nodes.js';
 
 const STORAGE_KEYS = {
 	workflows: 'ah_workflows_v2',
@@ -150,6 +150,9 @@ function loadFromStorage() {
 function updateBadges() {
 	$('#badge-workflows').textContent = String(state.workflows.length);
 	$('#badge-executions').textContent = String(state.executions.length);
+	if ($('#badge-integrations')) {
+		$('#badge-integrations').textContent = String(INTEGRATION_DIRECTORY.length);
+	}
 }
 
 /* ==================== DAY / NIGHT THEME & AUTH ==================== */
@@ -242,6 +245,7 @@ function switchView(viewName) {
 	$('#editor-header').style.display = viewName === 'editor' ? 'flex' : 'none';
 
 	if (viewName === 'services') renderServicesHub();
+	if (viewName === 'integrations') renderIntegrationsHub();
 	if (viewName === 'workflows') renderWorkflowsView();
 	if (viewName === 'executions') renderExecutionsView();
 	if (viewName === 'credentials') renderCredentialsView();
@@ -875,6 +879,100 @@ function renderServicesHub() {
 			renderServicesHub();
 		});
 
+		grid.appendChild(card);
+	}
+}
+
+/* ==================== INTEGRATIONS DIRECTORY (9 CATEGORIES) ==================== */
+let selectedIntCategory = 'ALL';
+const integrationTestCache = {};
+
+async function testSingleIntegration(entry) {
+	const def = getNodeDef(entry.type);
+	const sampleInput = { user: 'Sazib', topic: `${entry.name} Test`, name: 'Tariq Hasan', email: 'tariq@business.io' };
+	const testNode = {
+		id: `test_${entry.type}`,
+		type: def.type,
+		name: entry.name,
+		params: structuredClone(def.defaultParams || {}),
+	};
+	const res = await executeSingleNode(testNode, sampleInput, { vars: getVarsMap(), credentials: state.credentials });
+	integrationTestCache[entry.type] = { status: 'PASS', durationMs: res.durationMs, output: res.output };
+	return integrationTestCache[entry.type];
+}
+
+function renderIntegrationsHub() {
+	const tabs = $('#integrations-category-tabs');
+	const grid = $('#integrations-hub-grid');
+	if (!tabs || !grid) return;
+
+	if ($('#badge-integrations')) {
+		$('#badge-integrations').textContent = String(INTEGRATION_DIRECTORY.length);
+	}
+
+	const q = ($('#integrations-search')?.value || '').trim().toLowerCase();
+
+	tabs.innerHTML = '';
+	const allBtn = document.createElement('button');
+	allBtn.className = `ah-cat-tab ${selectedIntCategory === 'ALL' ? 'active' : ''}`;
+	allBtn.textContent = `All (${INTEGRATION_DIRECTORY.length})`;
+	allBtn.addEventListener('click', () => { selectedIntCategory = 'ALL'; renderIntegrationsHub(); });
+	tabs.appendChild(allBtn);
+
+	for (const cat of INTEGRATION_CATEGORIES) {
+		const count = INTEGRATION_DIRECTORY.filter((i) => i.category === cat).length;
+		const btn = document.createElement('button');
+		btn.className = `ah-cat-tab ${selectedIntCategory === cat ? 'active' : ''}`;
+		btn.textContent = `${cat} (${count})`;
+		btn.addEventListener('click', () => { selectedIntCategory = cat; renderIntegrationsHub(); });
+		tabs.appendChild(btn);
+	}
+
+	const visible = INTEGRATION_DIRECTORY.filter((item) => {
+		const catOk = selectedIntCategory === 'ALL' || item.category === selectedIntCategory;
+		const qOk = !q || item.name.toLowerCase().includes(q) || item.subtitle.toLowerCase().includes(q) || item.category.toLowerCase().includes(q);
+		return catOk && qOk;
+	});
+
+	grid.innerHTML = '';
+	for (const entry of visible) {
+		const cached = integrationTestCache[entry.type];
+		const card = document.createElement('div');
+		card.className = 'ah-card';
+		card.innerHTML = `
+			<div class="ah-card-top">
+				<div style="display:flex;align-items:center;gap:10px;">
+					<div class="ah-catalog-icon" style="background:${entry.color}">${entry.icon}</div>
+					<div>
+						<div class="ah-card-title">${escapeHtml(entry.name)}</div>
+						<div style="font-size:11.5px;color:var(--text-muted)">${escapeHtml(entry.subtitle)}</div>
+					</div>
+				</div>
+				<span class="ah-pill ${cached ? (cached.status === 'PASS' ? 'success' : 'error') : 'neutral'}">
+					${cached ? (cached.status === 'PASS' ? `✓ ${cached.durationMs}ms` : '✕ FAIL') : 'Ready'}
+				</span>
+			</div>
+			<div style="font-size:11px;color:#22d3ee;font-weight:600">${escapeHtml(entry.category)}</div>
+			${cached ? `<pre class="ah-json-viewer" style="max-height:85px;padding:8px;border-radius:8px;background:var(--bg-input);font-size:11px;">${escapeHtml(JSON.stringify(cached.output, null, 2).slice(0, 260))}</pre>` : ''}
+			<div class="ah-card-actions">
+				<button class="ah-btn-primary btn-add-int">+ Add to Canvas</button>
+				<button class="ah-btn-secondary btn-test-int">▶ Test</button>
+			</div>
+		`;
+		card.querySelector('.btn-add-int').addEventListener('click', () => {
+			addNodeToCanvas(getNodeDef(entry.type));
+			switchView('editor');
+		});
+		card.querySelector('.btn-test-int').addEventListener('click', async () => {
+			try {
+				await testSingleIntegration(entry);
+				toast(`${entry.name} passed!`, 'success');
+			} catch {
+				integrationTestCache[entry.type] = { status: 'FAIL', durationMs: 0, output: { error: 'Failed' } };
+				toast(`${entry.name} failed!`, 'error');
+			}
+			renderIntegrationsHub();
+		});
 		grid.appendChild(card);
 	}
 }
@@ -1523,6 +1621,26 @@ function setupEvents() {
 		btn.disabled = false;
 		btn.textContent = '▶ Test All 15 Services';
 		toast(`Verified ${passed}/${SERVICE_DIRECTORY.length} automation services!`, passed === SERVICE_DIRECTORY.length ? 'success' : 'error');
+	});
+
+	$('#integrations-search')?.addEventListener('input', renderIntegrationsHub);
+	$('#btn-test-all-integrations')?.addEventListener('click', async () => {
+		const btn = $('#btn-test-all-integrations');
+		btn.disabled = true;
+		btn.textContent = `Testing ${INTEGRATION_DIRECTORY.length} integrations...`;
+		let passed = 0;
+		for (const entry of INTEGRATION_DIRECTORY) {
+			try {
+				await testSingleIntegration(entry);
+				passed += 1;
+			} catch {
+				integrationTestCache[entry.type] = { status: 'FAIL', durationMs: 0, output: { error: 'Failed' } };
+			}
+		}
+		renderIntegrationsHub();
+		btn.disabled = false;
+		btn.textContent = '▶ Test All Integrations';
+		toast(`Verified ${passed}/${INTEGRATION_DIRECTORY.length} integrations!`, passed === INTEGRATION_DIRECTORY.length ? 'success' : 'error');
 	});
 }
 

@@ -45,6 +45,11 @@
 					<span class="ah-nav-label">Services Hub</span>
 					<span class="ah-nav-badge">15</span>
 				</button>
+				<button class="ah-nav-item" data-view="integrations">
+					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>
+					<span class="ah-nav-label">Integrations</span>
+					<span class="ah-nav-badge" id="badge-integrations">121</span>
+				</button>
 				<button class="ah-nav-item" data-view="workflows">
 					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18M3 12h18M3 17h18"/></svg>
 					<span class="ah-nav-label">Workflows</span>
@@ -210,6 +215,22 @@
 				<div id="services-hub-grid" class="ah-cards-grid"></div>
 			</section>
 
+			<!-- VIEW 1C: 121+ Integration Nodes Directory -->
+			<section id="view-integrations" class="ah-view ah-page-view">
+				<div class="ah-page-header">
+					<div>
+						<h1>Integrations Directory (9 Categories)</h1>
+						<p>Browse, configure, test, or add any AI, Google, Microsoft, Social, CRM, E-commerce, Database, PM, or DevOps integration node.</p>
+					</div>
+					<div style="display:flex;gap:10px;align-items:center;">
+						<input id="integrations-search" class="ah-search-pill" type="text" placeholder="Search 120+ integrations..." />
+						<button id="btn-test-all-integrations" class="ah-btn-primary">▶ Test All Integrations</button>
+					</div>
+				</div>
+				<div id="integrations-category-tabs" class="ah-cat-tabs"></div>
+				<div id="integrations-hub-grid" class="ah-cards-grid"></div>
+			</section>
+
 			<!-- VIEW 2: Workflows List -->
 			<section id="view-workflows" class="ah-view ah-page-view">
 				<div class="ah-page-header">
@@ -293,7 +314,7 @@
 						<div class="ah-card-meta">
 							<strong>Software:</strong> Automation Helper Studio v3.0<br/>
 							<strong>Engine:</strong> Node-based Visual Workflow Engine (n8n JSON Compatible)<br/>
-							<strong>Services &amp; Nodes:</strong> 15 Core Automation Services • 40+ Built-in Nodes
+							<strong>Services &amp; Nodes:</strong> 15 Core Automation Services • 140+ Integration &amp; Workflow Nodes
 						</div>
 					</div>
 					<div class="ah-card">

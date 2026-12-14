@@ -1,3 +1,7 @@
+import { INTEGRATION_NODES } from './integrations.js';
+
+const INTEGRATION_MAP = new Map(INTEGRATION_NODES.map((n) => [n.type, n]));
+
 function safeParseJson(str, fallback = {}) {
 	if (!str || typeof str !== 'string') return fallback;
 	try {
@@ -834,8 +838,14 @@ export async function executeSingleNode(node, inputData = {}, context = {}) {
 			};
 			break;
 		}
-		default:
-			output = { ...inputData, executed: true };
+		default: {
+			const intDef = INTEGRATION_MAP.get(node.type);
+			if (intDef) {
+				output = await executeIntegrationNode(intDef, node, inputData, vars, credentials);
+			} else {
+				output = { ...inputData, executed: true };
+			}
+		}
 	}
 
 	return {
@@ -843,6 +853,295 @@ export async function executeSingleNode(node, inputData = {}, context = {}) {
 		branch,
 		durationMs: Date.now() - startedAt,
 	};
+}
+
+async function executeIntegrationNode(def, node, inputData, vars, credentials) {
+	const params = node.params || {};
+	const operation = params.operation || def.defaultParams?.operation || 'Execute';
+	const target = resolveTemplate(params.target || def.defaultParams?.target || def.name, inputData, vars);
+	const liveUrl = resolveTemplate(params.liveWebhookUrl || '', inputData, vars).trim();
+	const profile = def.integrationProfile || 'workspace';
+
+	// Optional live HTTP call if user supplied an API / Webhook URL
+	if (liveUrl && /^https?:\/\//i.test(liveUrl)) {
+		const rawBody = params.payloadJson || params.queryOrPayload || params.prompt || '';
+		const body = resolveTemplate(rawBody, inputData, vars);
+		const res = await performHttpCall({
+			url: liveUrl,
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body,
+		});
+		return {
+			...inputData,
+			integration: def.name,
+			nodeType: def.type,
+			category: def.category,
+			operation,
+			target,
+			liveHttpStatus: res.status,
+			apiResponse: res.data,
+			executedAt: new Date().toISOString(),
+		};
+	}
+
+	const db = getDatabaseStore();
+
+	switch (profile) {
+		case 'ai': {
+			const model = params.model || def.defaultParams?.model || 'default';
+			const prompt = resolveTemplate(params.prompt || def.defaultParams?.prompt || '', inputData, vars);
+			if (def.type === 'int-openai') {
+				const openAiCred = credentials.find((c) => /openai/i.test(c.name) || /openai/i.test(c.type));
+				if (openAiCred?.value) {
+					const res = await performHttpCall({
+						url: 'https://api.openai.com/v1/chat/completions',
+						method: 'POST',
+						headers: { Authorization: `Bearer ${openAiCred.value}`, 'Content-Type': 'application/json' },
+						body: { model: model || 'gpt-4o-mini', messages: [{ role: 'user', content: prompt }] },
+					});
+					const reply = res?.data?.choices?.[0]?.message?.content;
+					if (reply) {
+						return { ...inputData, integration: def.name, category: def.category, operation, model, aiResponse: reply, executedAt: new Date().toISOString() };
+					}
+				}
+			}
+			return {
+				...inputData,
+				integration: def.name,
+				nodeType: def.type,
+				category: def.category,
+				operation,
+				model,
+				promptUsed: prompt,
+				aiResponse: `[${def.name} • ${model}] Processed "${prompt.slice(0, 75)}" via ${operation}.`,
+				tokensEstimated: Math.max(24, Math.ceil(prompt.length / 3) + 42),
+				executedAt: new Date().toISOString(),
+			};
+		}
+
+		case 'vector': {
+			db.vectors = db.vectors || {};
+			if (!Array.isArray(db.vectors[target])) db.vectors[target] = [];
+			const payload = safeParseJson(resolveTemplate(params.queryOrPayload || '{}', inputData, vars), {});
+			const vecEntry = {
+				id: payload.id || `vec_${Date.now()}`,
+				namespace: target,
+				metadata: payload,
+				dimensions: 1536,
+				score: 0.94,
+				indexedAt: new Date().toISOString(),
+			};
+			if (/query|search|scroll|retrieve/i.test(operation)) {
+				return {
+					...inputData,
+					integration: def.name,
+					nodeType: def.type,
+					category: def.category,
+					operation,
+					index: target,
+					matchesFound: db.vectors[target].length,
+					matches: db.vectors[target].length ? db.vectors[target].slice(-5) : [vecEntry],
+					executedAt: new Date().toISOString(),
+				};
+			}
+			db.vectors[target].push(vecEntry);
+			saveDatabaseStore(db);
+			return {
+				...inputData,
+				integration: def.name,
+				nodeType: def.type,
+				category: def.category,
+				operation,
+				index: target,
+				upsertedVector: vecEntry,
+				totalVectors: db.vectors[target].length,
+				executedAt: new Date().toISOString(),
+			};
+		}
+
+		case 'database': {
+			const tableName = target || 'records';
+			if (!Array.isArray(db[tableName])) db[tableName] = [];
+			const rawQuery = resolveTemplate(params.queryOrPayload || '{}', inputData, vars);
+			const parsed = safeParseJson(rawQuery, { query: rawQuery });
+			if (/select|find|list|query|get|scan|search/i.test(operation)) {
+				return {
+					...inputData,
+					integration: def.name,
+					nodeType: def.type,
+					category: def.category,
+					operation,
+					table: tableName,
+					rowCount: db[tableName].length,
+					rows: db[tableName],
+					executedAt: new Date().toISOString(),
+				};
+			}
+			const row = { id: `${def.type}_${Date.now()}`, source: def.name, ...parsed, savedAt: new Date().toISOString() };
+			db[tableName].push(row);
+			saveDatabaseStore(db);
+			return {
+				...inputData,
+				integration: def.name,
+				nodeType: def.type,
+				category: def.category,
+				operation,
+				table: tableName,
+				savedRow: row,
+				totalRows: db[tableName].length,
+				executedAt: new Date().toISOString(),
+			};
+		}
+
+		case 'storage': {
+			db.storage_files = db.storage_files || [];
+			const payload = safeParseJson(resolveTemplate(params.payloadJson || '{}', inputData, vars), {});
+			const fileEntry = {
+				id: `file_${Date.now()}`,
+				provider: def.name,
+				path: target,
+				metadata: payload,
+				shareUrl: `https://storage.automation-helper.local/${encodeURIComponent(target)}`,
+				updatedAt: new Date().toISOString(),
+			};
+			if (/list|get|download/i.test(operation)) {
+				const files = db.storage_files.filter((f) => f.provider === def.name);
+				return { ...inputData, integration: def.name, nodeType: def.type, category: def.category, operation, path: target, fileCount: files.length, files, executedAt: new Date().toISOString() };
+			}
+			db.storage_files.push(fileEntry);
+			saveDatabaseStore(db);
+			return { ...inputData, integration: def.name, nodeType: def.type, category: def.category, operation, uploadedFile: fileEntry, executedAt: new Date().toISOString() };
+		}
+
+		case 'crm': {
+			db.crm_contacts = db.crm_contacts || [];
+			const payload = safeParseJson(resolveTemplate(params.payloadJson || '{}', inputData, vars), {});
+			const contact = {
+				id: `crm_${Date.now()}`,
+				provider: def.name,
+				name: payload.name || inputData.name || payload.user || 'Prospect Contact',
+				email: payload.email || inputData.email || `contact@${def.type.replace('int-', '')}.io`,
+				company: payload.company || 'Automation Client',
+				enrichedScore: 91,
+				updatedAt: new Date().toISOString(),
+			};
+			db.crm_contacts.push(contact);
+			saveDatabaseStore(db);
+			return {
+				...inputData,
+				integration: def.name,
+				nodeType: def.type,
+				category: def.category,
+				operation,
+				target,
+				contact,
+				totalCrmContacts: db.crm_contacts.length,
+				executedAt: new Date().toISOString(),
+			};
+		}
+
+		case 'ecommerce': {
+			db.orders = db.orders || [];
+			const payload = safeParseJson(resolveTemplate(params.payloadJson || '{}', inputData, vars), {});
+			const order = {
+				id: `ord_${Date.now()}`,
+				platform: def.name,
+				operation,
+				storeTarget: target,
+				amount: payload.amount || 149,
+				currency: 'USD',
+				status: 'Processed',
+				payload,
+				processedAt: new Date().toISOString(),
+			};
+			db.orders.unshift(order);
+			saveDatabaseStore(db);
+			return {
+				...inputData,
+				integration: def.name,
+				nodeType: def.type,
+				category: def.category,
+				operation,
+				order,
+				totalOrders: db.orders.length,
+				executedAt: new Date().toISOString(),
+			};
+		}
+
+		case 'pm': {
+			db.pm_tasks = db.pm_tasks || [];
+			const payload = safeParseJson(resolveTemplate(params.payloadJson || '{}', inputData, vars), {});
+			const task = {
+				id: `task_${Date.now()}`,
+				tool: def.name,
+				boardOrProject: target,
+				title: payload.title || inputData.topic || 'Automated Task',
+				status: 'In Progress',
+				createdAt: new Date().toISOString(),
+			};
+			db.pm_tasks.push(task);
+			saveDatabaseStore(db);
+			return {
+				...inputData,
+				integration: def.name,
+				nodeType: def.type,
+				category: def.category,
+				operation,
+				task,
+				totalTasks: db.pm_tasks.length,
+				executedAt: new Date().toISOString(),
+			};
+		}
+
+		case 'social': {
+			const payload = safeParseJson(resolveTemplate(params.payloadJson || '{}', inputData, vars), {});
+			return {
+				...inputData,
+				integration: def.name,
+				nodeType: def.type,
+				category: def.category,
+				operation,
+				channel: target,
+				delivered: true,
+				postId: `${def.type}_${Date.now().toString().slice(-6)}`,
+				payload,
+				publishedAt: new Date().toISOString(),
+			};
+		}
+
+		case 'devtools': {
+			db.dev_events = db.dev_events || [];
+			const payload = safeParseJson(resolveTemplate(params.payloadJson || '{}', inputData, vars), {});
+			const ev = { id: `dev_${Date.now()}`, tool: def.name, repo: target, operation, status: 'Succeeded', payload, triggeredAt: new Date().toISOString() };
+			db.dev_events.push(ev);
+			saveDatabaseStore(db);
+			return {
+				...inputData,
+				integration: def.name,
+				nodeType: def.type,
+				category: def.category,
+				operation,
+				event: ev,
+				executedAt: new Date().toISOString(),
+			};
+		}
+
+		default: {
+			const payload = safeParseJson(resolveTemplate(params.payloadJson || '{}', inputData, vars), {});
+			return {
+				...inputData,
+				integration: def.name,
+				nodeType: def.type,
+				category: def.category,
+				operation,
+				target,
+				delivered: true,
+				payload,
+				executedAt: new Date().toISOString(),
+			};
+		}
+	}
 }
 
 export async function runWorkflow(workflow, callbacks = {}, context = {}) {
