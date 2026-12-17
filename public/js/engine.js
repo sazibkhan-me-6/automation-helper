@@ -1,4 +1,5 @@
 import { INTEGRATION_NODES } from './integrations.js';
+import { runKeylessAiAgent } from './free-ai-agent.js';
 
 const INTEGRATION_MAP = new Map(INTEGRATION_NODES.map((n) => [n.type, n]));
 
@@ -267,22 +268,28 @@ export async function executeSingleNode(node, inputData = {}, context = {}) {
 					aiResponse: reply,
 				};
 			} else {
-				await new Promise((r) => setTimeout(r, 150));
+				const agentOut = await runKeylessAiAgent({
+					prompt: resolvedPrompt,
+					agentName,
+					role: params.role || 'Autonomous Keyless Assistant',
+					systemPrompt: params.systemPrompt || '',
+					tools: toolsList,
+					inputData,
+				});
 				output = {
 					...inputData,
 					service: 'AI Agents',
+					keyless: true,
 					agentName,
-					role: params.role || 'Autonomous Workflow Specialist',
+					role: agentOut.role,
 					toolsEquipped: toolsList,
-					reasoningTrace: [
-						`1. Received task: "${resolvedPrompt.slice(0, 75)}"`,
-						`2. Invoked tools: [${toolsList.join(', ')}]`,
-						'3. Synthesized verified output for downstream nodes',
-					],
-					aiModel: model,
+					toolsUsed: agentOut.toolsUsed,
+					reasoningTrace: agentOut.reasoningTrace,
+					aiModel: agentOut.model,
 					promptUsed: resolvedPrompt,
-					aiResponse: `[${agentName}] Completed analysis for "${resolvedPrompt.slice(0, 80)}". Recommended next step: log to CRM & trigger automated customer follow-up.`,
-					confidence: 0.97,
+					aiResponse: agentOut.reply,
+					findings: agentOut.findings,
+					generatedWorkflow: agentOut.generatedWorkflow || undefined,
 				};
 			}
 			break;

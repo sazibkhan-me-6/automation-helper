@@ -1,4 +1,5 @@
 import { executeSingleNode, normalizeImportedWorkflow, runWorkflow } from './engine.js';
+import { runKeylessAiAgent } from './free-ai-agent.js';
 import { getNodeDef, INTEGRATION_CATEGORIES, INTEGRATION_DIRECTORY, NODE_CATALOG, SERVICE_DIRECTORY, TEMPLATES } from './nodes.js';
 
 const STORAGE_KEYS = {
@@ -6,6 +7,7 @@ const STORAGE_KEYS = {
 	executions: 'ah_executions_v2',
 	credentials: 'ah_credentials_v2',
 	variables: 'ah_variables_v2',
+	agents: 'ah_custom_agents_v1',
 	theme: 'ah_theme_v1',
 	users: 'ah_users_v1',
 	session: 'ah_session_v1',
@@ -265,6 +267,7 @@ function switchView(viewName) {
 	$('#mobile-page-bar')?.classList.toggle('visible-on-page', viewName !== 'editor');
 	closeMobileSidebar();
 
+	if (viewName === 'ai-agent') renderAiAgentStudio();
 	if (viewName === 'services') renderServicesHub();
 	if (viewName === 'integrations') renderIntegrationsHub();
 	if (viewName === 'workflows') renderWorkflowsView();
@@ -879,6 +882,209 @@ function appendExecLog(name, status, durationMs, output) {
 	`;
 	body.appendChild(item);
 	body.scrollTop = body.scrollHeight;
+}
+
+/* ==================== FREE KEYLESS AI AGENT STUDIO ==================== */
+const DEFAULT_AGENTS = [
+	{
+		id: 'agent_personal',
+		name: 'Sazib Personal AI Agent',
+		role: 'Workflow Architect & Automation Assistant',
+		language: 'auto',
+		tools: ['Web Search', 'URL Scraper', 'Calculator', 'Workflow Builder', 'Content Writer', 'Data Analyzer'],
+	},
+	{
+		id: 'agent_business',
+		name: 'Lead & Business Strategist',
+		role: 'CRM, Email & Social Growth Specialist',
+		language: 'auto',
+		tools: ['Workflow Builder', 'Content Writer', 'Calculator', 'Data Analyzer'],
+	},
+	{
+		id: 'agent_research',
+		name: 'Live Web Researcher',
+		role: 'Web Knowledge & URL Extraction Agent',
+		language: 'auto',
+		tools: ['Web Search', 'URL Scraper', 'Data Analyzer'],
+	},
+];
+
+let customAgents = [];
+let agentChatHistory = [];
+
+function loadCustomAgents() {
+	try {
+		customAgents = JSON.parse(localStorage.getItem(STORAGE_KEYS.agents) || '[]');
+	} catch {
+		customAgents = [];
+	}
+	if (!Array.isArray(customAgents) || customAgents.length === 0) {
+		customAgents = structuredClone(DEFAULT_AGENTS);
+		localStorage.setItem(STORAGE_KEYS.agents, JSON.stringify(customAgents));
+	}
+}
+
+function getCurrentStudioAgentConfig() {
+	const tools = Array.from(document.querySelectorAll('#studio-agent-tools input[type="checkbox"]:checked')).map((c) => c.value);
+	return {
+		agentName: ($('#studio-agent-name')?.value || 'Sazib Personal AI Agent').trim(),
+		role: ($('#studio-agent-role')?.value || 'Autonomous Keyless Assistant').trim(),
+		language: $('#studio-agent-lang')?.value || 'auto',
+		tools,
+	};
+}
+
+function renderSavedAgentsList() {
+	const container = $('#studio-saved-agents');
+	if (!container) return;
+	loadCustomAgents();
+	container.innerHTML = '';
+
+	for (const ag of customAgents) {
+		const row = document.createElement('div');
+		row.className = 'ah-saved-agent-item';
+		row.innerHTML = `
+			<div>
+				<strong>${escapeHtml(ag.name)}</strong>
+				<div style="font-size:11px;color:var(--text-muted)">${escapeHtml(ag.role)}</div>
+			</div>
+			<span class="ah-pill neutral">${ag.tools.length} tools</span>
+		`;
+		row.addEventListener('click', () => {
+			$('#studio-agent-name').value = ag.name;
+			$('#studio-agent-role').value = ag.role;
+			$('#studio-agent-lang').value = ag.language || 'auto';
+			document.querySelectorAll('#studio-agent-tools input[type="checkbox"]').forEach((cb) => {
+				cb.checked = ag.tools.includes(cb.value);
+			});
+			$('#chat-active-agent-name').textContent = ag.name;
+			$('#chat-active-agent-role').textContent = ag.role;
+			toast(`Loaded agent "${ag.name}"`, 'info');
+		});
+		container.appendChild(row);
+	}
+}
+
+function renderStudioChat() {
+	const box = $('#studio-chat-messages');
+	if (!box) return;
+	if (agentChatHistory.length === 0) {
+		agentChatHistory.push({
+			sender: 'agent',
+			text: 'স্বাগতম! আমি **Automation Helper Free AI Agent** — কোনো API Key ছাড়াই কাজ করি।\n\nআপনি আমাকে:\n• যেকোনো বিষয়ে প্রশ্ন/রিসার্চ করতে পারেন\n• যেকোনো ওয়েবসাইট URL দিয়ে স্ক্র্যাপ করতে বলতে পারেন\n• অঙ্ক বা ROI হিসাব করাতে পারেন\n• নতুন Automation Workflow বানাতে বললে আমি ১ ক্লিকে ক্যানভাসে সেট করে দেব!',
+			toolsUsed: ['Ready (Zero API Key)'],
+			trace: [],
+		});
+	}
+
+	box.innerHTML = '';
+	for (const msg of agentChatHistory) {
+		const el = document.createElement('div');
+		el.className = `ah-chat-msg ${msg.sender}`;
+
+		if (msg.sender === 'agent') {
+			let html = '';
+			if (msg.toolsUsed?.length) {
+				html += `<div class="ah-chat-tools-row">${msg.toolsUsed.map((t) => `<span class="ah-pill success">${escapeHtml(t)}</span>`).join('')}</div>`;
+			}
+			html += `<div>${escapeHtml(msg.text)}</div>`;
+			el.innerHTML = html;
+
+			if (msg.generatedWorkflow) {
+				const btn = document.createElement('button');
+				btn.type = 'button';
+				btn.className = 'ah-btn-primary ah-xs-btn';
+				btn.style.marginTop = '10px';
+				btn.textContent = '🚀 Load Workflow on Canvas';
+				btn.addEventListener('click', () => {
+					const wf = {
+						id: uid('wf'),
+						name: msg.generatedWorkflow.name,
+						active: false,
+						updatedAt: new Date().toISOString(),
+						nodes: structuredClone(msg.generatedWorkflow.nodes),
+						connections: structuredClone(msg.generatedWorkflow.connections),
+						notes: structuredClone(msg.generatedWorkflow.notes || []),
+					};
+					state.workflows.unshift(wf);
+					state.currentWorkflowId = wf.id;
+					state.nodeRunData = {};
+					saveToStorage();
+					renderNodes();
+					switchView('editor');
+					fitCanvasToDisplay();
+					toast(`Loaded "${wf.name}" onto Canvas!`, 'success');
+				});
+				el.appendChild(btn);
+			}
+
+			if (msg.trace?.length) {
+				const traceDiv = document.createElement('div');
+				traceDiv.className = 'ah-chat-trace';
+				traceDiv.textContent = msg.trace.join('\n');
+				el.appendChild(traceDiv);
+			}
+		} else {
+			el.textContent = msg.text;
+		}
+		box.appendChild(el);
+	}
+	box.scrollTop = box.scrollHeight;
+}
+
+function renderAiAgentStudio() {
+	renderSavedAgentsList();
+	renderStudioChat();
+}
+
+async function sendAgentStudioMessage(promptText) {
+	const text = String(promptText || '').trim();
+	if (!text) return;
+
+	const cfg = getCurrentStudioAgentConfig();
+	$('#chat-active-agent-name').textContent = cfg.agentName;
+	$('#chat-active-agent-role').textContent = cfg.role;
+
+	agentChatHistory.push({ sender: 'user', text });
+	renderStudioChat();
+
+	const sendBtn = $('#btn-studio-send');
+	if (sendBtn) {
+		sendBtn.disabled = true;
+		sendBtn.textContent = 'Thinking...';
+	}
+
+	let res;
+	try {
+		const apiRes = await fetch('/api/free-ai-agent', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ ...cfg, prompt: text }),
+		});
+		if (apiRes.ok) {
+			res = await apiRes.json();
+		}
+	} catch {
+		// fallback to client-side keyless engine below
+	}
+
+	if (!res) {
+		res = await runKeylessAiAgent({ ...cfg, prompt: text });
+	}
+
+	agentChatHistory.push({
+		sender: 'agent',
+		text: res.reply,
+		toolsUsed: res.toolsUsed || ['Free Keyless AI'],
+		trace: res.reasoningTrace || [],
+		generatedWorkflow: res.generatedWorkflow || null,
+	});
+	renderStudioChat();
+
+	if (sendBtn) {
+		sendBtn.disabled = false;
+		sendBtn.textContent = 'Send ▶';
+	}
 }
 
 /* ==================== SERVICES HUB (15 CORE SERVICES) ==================== */
@@ -1728,6 +1934,67 @@ function setupEvents() {
 	});
 
 	$('#integrations-search')?.addEventListener('input', renderIntegrationsHub);
+
+	// Free Keyless AI Agent Studio Events
+	$('#studio-chat-form')?.addEventListener('submit', async (e) => {
+		e.preventDefault();
+		const input = $('#studio-chat-input');
+		const val = input.value.trim();
+		if (!val) return;
+		input.value = '';
+		await sendAgentStudioMessage(val);
+	});
+	$$('.ah-prompt-chip').forEach((chip) => {
+		chip.addEventListener('click', () => sendAgentStudioMessage(chip.dataset.prompt || chip.textContent));
+	});
+	$('#btn-save-custom-agent')?.addEventListener('click', () => {
+		const cfg = getCurrentStudioAgentConfig();
+		loadCustomAgents();
+		const existingIdx = customAgents.findIndex((a) => a.name.toLowerCase() === cfg.agentName.toLowerCase());
+		const record = { id: uid('agent'), name: cfg.agentName, role: cfg.role, language: cfg.language, tools: cfg.tools };
+		if (existingIdx >= 0) customAgents[existingIdx] = record;
+		else customAgents.unshift(record);
+		localStorage.setItem(STORAGE_KEYS.agents, JSON.stringify(customAgents));
+		$('#chat-active-agent-name').textContent = cfg.agentName;
+		$('#chat-active-agent-role').textContent = cfg.role;
+		renderSavedAgentsList();
+		toast(`Saved custom AI Agent "${cfg.agentName}"!`, 'success');
+	});
+	$('#btn-clear-agent-chat')?.addEventListener('click', () => {
+		agentChatHistory = [];
+		renderStudioChat();
+		toast('Chat cleared', 'info');
+	});
+	$('#btn-add-agent-node')?.addEventListener('click', () => {
+		const cfg = getCurrentStudioAgentConfig();
+		const baseDef = getNodeDef('ai-agent');
+		const wf = currentWorkflow();
+		pushUndoSnapshot();
+		const lastNode = wf.nodes[wf.nodes.length - 1];
+		const newNode = {
+			id: uid('node'),
+			type: 'ai-agent',
+			name: cfg.agentName,
+			x: lastNode ? lastNode.x + 270 : 100,
+			y: lastNode ? lastNode.y : 185,
+			params: {
+				...structuredClone(baseDef.defaultParams),
+				agentName: cfg.agentName,
+				role: cfg.role,
+				model: 'Free Keyless AI Agent (No API Key Required)',
+				tools: cfg.tools.join(', '),
+			},
+		};
+		wf.nodes.push(newNode);
+		if (lastNode) {
+			wf.connections.push({ id: uid('conn'), from: lastNode.id, fromPort: 'main', to: newNode.id });
+		}
+		saveToStorage();
+		renderNodes();
+		switchView('editor');
+		fitCanvasToDisplay();
+		toast(`Added "${cfg.agentName}" to Canvas!`, 'success');
+	});
 	$('#btn-test-all-integrations')?.addEventListener('click', async () => {
 		const btn = $('#btn-test-all-integrations');
 		btn.disabled = true;

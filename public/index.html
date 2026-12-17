@@ -40,6 +40,11 @@
 					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="15" y="3" width="6" height="6" rx="1.5"/><rect x="15" y="15" width="6" height="6" rx="1.5"/><path d="M9 6h6M18 9v6"/></svg>
 					<span class="ah-nav-label">Canvas Editor</span>
 				</button>
+				<button class="ah-nav-item" data-view="ai-agent">
+					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="16" height="12" rx="3"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><path d="M12 2v4M8 21h8"/></svg>
+					<span class="ah-nav-label">AI Agent Studio</span>
+					<span class="ah-nav-badge" style="background:rgba(16,185,129,0.2);color:#34d399;">FREE</span>
+				</button>
 				<button class="ah-nav-item" data-view="services">
 					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
 					<span class="ah-nav-label">Services Hub</span>
@@ -220,6 +225,90 @@
 					</div>
 					<div id="node-catalog-list" class="ah-node-catalog"></div>
 				</aside>
+			</section>
+
+			<!-- VIEW 1A: Free Keyless AI Agent Studio (Zero API Key Needed) -->
+			<section id="view-ai-agent" class="ah-view ah-page-view">
+				<div class="ah-page-header">
+					<div>
+						<h1>AI Agent Studio <span class="ah-pill success" style="vertical-align:middle;margin-left:6px;">No API Key Required</span></h1>
+						<p>কোনো API Key ছাড়াই আপনার নিজস্ব AI Agent তৈরি করুন, চ্যাট করুন, ওয়েব রিসার্চ করুন এবং ১ ক্লিকে ওয়ার্কফ্লো বানান।</p>
+					</div>
+					<button id="btn-add-agent-node" class="ah-btn-secondary">+ Add AI Agent to Canvas</button>
+				</div>
+
+				<div class="ah-agent-studio-grid">
+					<!-- Left: Custom Agent Builder -->
+					<div class="ah-card ah-agent-config-card">
+						<div class="ah-card-top">
+							<div class="ah-card-title">🤖 Configure Your AI Agent</div>
+							<span class="ah-pill neutral">Keyless Engine</span>
+						</div>
+						<div class="ah-params-form" style="padding:0;overflow:visible;">
+							<label class="ah-field">
+								<span>Agent Name</span>
+								<input id="studio-agent-name" type="text" value="Sazib Personal AI Agent" />
+							</label>
+							<label class="ah-field">
+								<span>Role / Persona</span>
+								<input id="studio-agent-role" type="text" value="Workflow Architect & Automation Assistant" />
+							</label>
+							<label class="ah-field">
+								<span>Response Language</span>
+								<select id="studio-agent-lang">
+									<option value="auto">Auto (বাংলা / English)</option>
+									<option value="bn">বাংলা (Bengali)</option>
+									<option value="en">English</option>
+								</select>
+							</label>
+							<div class="ah-field">
+								<span>Enabled Tools (Zero API Key)</span>
+								<div class="ah-tool-chips" id="studio-agent-tools">
+									<label class="ah-tool-chip"><input type="checkbox" value="Web Search" checked /> 🌐 Web Search</label>
+									<label class="ah-tool-chip"><input type="checkbox" value="URL Scraper" checked /> 🕷️ URL Scraper</label>
+									<label class="ah-tool-chip"><input type="checkbox" value="Calculator" checked /> 🧮 Calculator</label>
+									<label class="ah-tool-chip"><input type="checkbox" value="Workflow Builder" checked /> 🧩 Workflow Builder</label>
+									<label class="ah-tool-chip"><input type="checkbox" value="Content Writer" checked /> ✍️ Content Writer</label>
+									<label class="ah-tool-chip"><input type="checkbox" value="Data Analyzer" checked /> 📊 Data Analyzer</label>
+								</div>
+							</div>
+							<div class="ah-card-actions">
+								<button type="button" id="btn-save-custom-agent" class="ah-btn-primary">Save Agent</button>
+								<button type="button" id="btn-clear-agent-chat" class="ah-btn-ghost">Clear Chat</button>
+							</div>
+						</div>
+
+						<div style="margin-top:8px;">
+							<div style="font-size:11.5px;font-weight:700;color:var(--text-muted);margin-bottom:6px;text-transform:uppercase;">Saved Agents</div>
+							<div id="studio-saved-agents" class="ah-saved-agents-list"></div>
+						</div>
+					</div>
+
+					<!-- Right: Live Chat & Execution -->
+					<div class="ah-card ah-agent-chat-card">
+						<div class="ah-agent-chat-header">
+							<div>
+								<strong id="chat-active-agent-name">Sazib Personal AI Agent</strong>
+								<span id="chat-active-agent-role" style="font-size:12px;color:var(--text-muted);margin-left:8px;">Workflow Architect &amp; Automation Assistant</span>
+							</div>
+							<span class="ah-pill success">● Online (Free)</span>
+						</div>
+
+						<div class="ah-agent-prompts">
+							<button type="button" class="ah-prompt-chip" data-prompt="Lead generation থেকে email ও whatsapp অটোমেশন বানাও">🧩 Lead → Email + WhatsApp বানাও</button>
+							<button type="button" class="ah-prompt-chip" data-prompt="https://example.com স্ক্র্যাপ করে তথ্য দেখাও">🕷️ Scrape example.com</button>
+							<button type="button" class="ah-prompt-chip" data-prompt="250 * 12 + 15% of 2000 হিসাব করো">🧮 Math / ROI হিসাব</button>
+							<button type="button" class="ah-prompt-chip" data-prompt="What is workflow automation?">🌐 Research Automation</button>
+						</div>
+
+						<div id="studio-chat-messages" class="ah-chat-messages"></div>
+
+						<form id="studio-chat-form" class="ah-chat-input-bar">
+							<input id="studio-chat-input" type="text" placeholder="বাংলা বা ইংরেজিতে প্রশ্ন করুন, URL দিন, অথবা নতুন workflow বানাতে বলুন..." required />
+							<button type="submit" id="btn-studio-send" class="ah-btn-primary">Send ▶</button>
+						</form>
+					</div>
+				</div>
 			</section>
 
 			<!-- VIEW 1B: 15 Automation Services Hub -->

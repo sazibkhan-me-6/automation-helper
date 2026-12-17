@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { extname, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import proxyHandler from '../api/http-proxy.js';
+import freeAiHandler from '../api/free-ai-agent.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = join(__dirname, '..', 'public');
@@ -20,7 +21,7 @@ const MIME = {
 const server = createServer(async (req, res) => {
 	const urlPath = (req.url || '/').split('?')[0];
 
-	if (urlPath === '/api/http-proxy') {
+	if (urlPath === '/api/http-proxy' || urlPath === '/api/free-ai-agent') {
 		let raw = '';
 		for await (const chunk of req) raw += chunk;
 		req.body = raw ? JSON.parse(raw) : {};
@@ -36,7 +37,7 @@ const server = createServer(async (req, res) => {
 			},
 			end: () => res.end(),
 		};
-		return proxyHandler(req, vercelRes);
+		return urlPath === '/api/free-ai-agent' ? freeAiHandler(req, vercelRes) : proxyHandler(req, vercelRes);
 	}
 
 	let filePath = join(PUBLIC_DIR, urlPath === '/' ? 'index.html' : urlPath);
