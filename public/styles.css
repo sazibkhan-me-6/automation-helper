@@ -2108,3 +2108,76 @@ body {
 		max-height: 45dvh;
 	}
 }
+
+/* ==================== Real Brand Icons (Distinct Automation Helper Style) ==================== */
+.ah-node-icon,
+.ah-catalog-icon,
+.ah-modal-icon {
+	position: relative;
+	overflow: hidden;
+	border: 1px solid rgba(255, 255, 255, 0.24);
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 6px 14px rgba(0, 0, 0, 0.24);
+}
+
+.ah-node-icon::after,
+.ah-catalog-icon::after,
+.ah-modal-icon::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	background: linear-gradient(145deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0) 52%);
+	pointer-events: none;
+}
+
+.ah-real-svg {
+	display: block;
+	color: #ffffff;
+	position: relative;
+	z-index: 1;
+	filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.25));
+}
+
+.ah-real-monogram {
+	position: relative;
+	z-index: 1;
+	font-family: 'Inter', sans-serif;
+	font-size: 13px;
+	font-weight: 800;
+	letter-spacing: -0.03em;
+	color: #ffffff;
+	text-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+/* Account Login Banner inside Node Inspector & Studios */
+.ah-account-connect-banner {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 10px 12px;
+	border-radius: 10px;
+	background: rgba(124, 58, 237, 0.1);
+	border: 1px solid rgba(124, 58, 237, 0.35);
+	margin-bottom: 6px;
+	flex-wrap: wrap;
+}
+
+.ah-account-connect-banner.connected {
+	background: rgba(16, 185, 129, 0.1);
+	border-color: rgba(16, 185, 129, 0.35);
+}
+
+.ah-account-connect-info {
+	font-size: 12px;
+	line-height: 1.4;
+}
+
+.ah-account-connect-info strong {
+	display: block;
+	font-size: 12.5px;
+	color: var(--text-primary);
+}
+
+.ah-account-connect-info span {
+	color: var(--text-secondary);
+}

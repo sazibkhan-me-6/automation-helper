@@ -144,7 +144,7 @@ async function performHttpCall({ url, method = 'GET', headers = {}, body }) {
 
 /* ==================== NODE EXECUTION ENGINE ==================== */
 export async function executeSingleNode(node, inputData = {}, context = {}) {
-	const { vars = {}, credentials = [] } = context;
+	const { vars = {}, credentials = [], googleAccount = null, aiAccount = null } = context;
 	const startedAt = Date.now();
 
 	if (node.disabled) {
@@ -242,12 +242,15 @@ export async function executeSingleNode(node, inputData = {}, context = {}) {
 			const agentName = params.agentName || 'Personal AI Agent';
 			const toolsList = String(params.tools || 'Web Search, Calculator').split(',').map((t) => t.trim()).filter(Boolean);
 			const openAiCred = credentials.find((c) => /openai/i.test(c.name) || /openai/i.test(c.type));
+			const geminiCred = credentials.find((c) => /gemini/i.test(c.name) || /gemini/i.test(c.type));
+			const activeOpenAiKey = (aiAccount?.provider === 'openai' && aiAccount?.apiKey) || openAiCred?.value || '';
+			const activeGeminiKey = (aiAccount?.provider === 'gemini' && aiAccount?.apiKey) || geminiCred?.value || '';
 
-			if (model.includes('OpenAI') && openAiCred?.value) {
+			if (model.includes('OpenAI') && activeOpenAiKey) {
 				const resData = await performHttpCall({
 					url: 'https://api.openai.com/v1/chat/completions',
 					method: 'POST',
-					headers: { Authorization: `Bearer ${openAiCred.value}`, 'Content-Type': 'application/json' },
+					headers: { Authorization: `Bearer ${activeOpenAiKey}`, 'Content-Type': 'application/json' },
 					body: {
 						model: 'gpt-4o-mini',
 						messages: [
@@ -260,10 +263,30 @@ export async function executeSingleNode(node, inputData = {}, context = {}) {
 				output = {
 					...inputData,
 					service: 'AI Agents',
+					aiAccount: aiAccount?.email || 'OpenAI Connected',
 					agentName,
 					role: params.role || 'Assistant',
 					toolsUsed: toolsList,
 					aiModel: 'OpenAI GPT-4o',
+					promptUsed: resolvedPrompt,
+					aiResponse: reply,
+				};
+			} else if (model.includes('Gemini') && activeGeminiKey) {
+				const resData = await performHttpCall({
+					url: `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(activeGeminiKey)}`,
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: { contents: [{ parts: [{ text: `${params.systemPrompt ? params.systemPrompt + '\n\n' : ''}${resolvedPrompt}` }] }] },
+				});
+				const reply = resData?.data?.candidates?.[0]?.content?.parts?.[0]?.text || 'No response from Gemini';
+				output = {
+					...inputData,
+					service: 'AI Agents',
+					aiAccount: aiAccount?.email || 'Gemini Connected',
+					agentName,
+					role: params.role || 'Assistant',
+					toolsUsed: toolsList,
+					aiModel: 'Google Gemini 2.5 Flash',
 					promptUsed: resolvedPrompt,
 					aiResponse: reply,
 				};
@@ -280,6 +303,7 @@ export async function executeSingleNode(node, inputData = {}, context = {}) {
 					...inputData,
 					service: 'AI Agents',
 					keyless: true,
+					aiAccount: aiAccount?.email || 'Free Keyless AI Session',
 					agentName,
 					role: agentOut.role,
 					toolsEquipped: toolsList,
@@ -824,10 +848,98 @@ export async function executeSingleNode(node, inputData = {}, context = {}) {
 			output = result && typeof result === 'object' ? result : { result };
 			break;
 		}
+		case 'google-sheets': {
+			const op = params.operation || 'Append Row';
+			const spreadsheetId = resolveTemplate(params.spreadsheetId || '', inputData, vars).trim();
+			const sheetName = resolveTemplate(params.sheetName || 'Leads_2026', inputData, vars).trim();
+			const rowObj = safeParseJson(resolveTemplate(params.rowValuesJson || '{}', inputData, vars), {
+				name: inputData.name || inputData.user || 'Sazib',
+				email: inputData.email || 'user@example.com',
+				status: 'Updated',
+			});
+
+			const oauthToken = googleAccount?.oauthToken || credentials.find((c) => /google/i.test(c.type) || /google/i.test(c.name))?.value || '';
+			const appsScriptUrl = googleAccount?.appsScriptUrl || '';
+
+			if ((oauthToken && spreadsheetId) || appsScriptUrl) {
+				const hasWindowOrigin = typeof window !== 'undefined' && window.location?.origin?.startsWith('http');
+				const rowValues = Object.values(rowObj).map((v) => (v === undefined || v === null ? '' : String(v)));
+				if (hasWindowOrigin) {
+					const gsRes = await fetch('/api/google-sheets', {
+						method: 'POST',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify({ operation: op, spreadsheetId, sheetName, oauthToken, appsScriptUrl, rowValues }),
+					});
+					const gsJson = await gsRes.json();
+					output = {
+						...inputData,
+						service: 'Google Sheets',
+						connectedGoogleAccount: googleAccount?.email || 'OAuth Connected',
+						liveSync: true,
+						operation: op,
+						sheetName,
+						spreadsheetId,
+						googleResponse: gsJson,
+						executedAt: new Date().toISOString(),
+					};
+					break;
+				}
+			}
+
+			// Persistent built-in Google Sheet store tagged with connected Google account
+			const db = getDatabaseStore();
+			db.google_sheets = db.google_sheets || {};
+			if (!Array.isArray(db.google_sheets[sheetName])) db.google_sheets[sheetName] = [];
+
+			if (op === 'Read Rows') {
+				output = {
+					...inputData,
+					service: 'Google Sheets',
+					connectedGoogleAccount: googleAccount?.email || 'Local Workspace (Sign in to sync live)',
+					operation: op,
+					sheetName,
+					rowCount: db.google_sheets[sheetName].length,
+					rows: db.google_sheets[sheetName],
+					executedAt: new Date().toISOString(),
+				};
+			} else if (op === 'Update Row') {
+				const idx = db.google_sheets[sheetName].length - 1;
+				if (idx >= 0) {
+					db.google_sheets[sheetName][idx] = { ...db.google_sheets[sheetName][idx], ...rowObj, updatedAt: new Date().toISOString() };
+				} else {
+					db.google_sheets[sheetName].push({ rowNumber: 1, ...rowObj, updatedAt: new Date().toISOString() });
+				}
+				saveDatabaseStore(db);
+				output = {
+					...inputData,
+					service: 'Google Sheets',
+					connectedGoogleAccount: googleAccount?.email || 'Local Workspace',
+					operation: op,
+					sheetName,
+					updatedRow: db.google_sheets[sheetName][db.google_sheets[sheetName].length - 1],
+					totalRows: db.google_sheets[sheetName].length,
+					executedAt: new Date().toISOString(),
+				};
+			} else {
+				const newRow = { rowNumber: db.google_sheets[sheetName].length + 1, ...rowObj, appendedAt: new Date().toISOString() };
+				db.google_sheets[sheetName].push(newRow);
+				saveDatabaseStore(db);
+				output = {
+					...inputData,
+					service: 'Google Sheets',
+					connectedGoogleAccount: googleAccount?.email || 'Local Workspace',
+					operation: op,
+					sheetName,
+					appendedRow: newRow,
+					totalRows: db.google_sheets[sheetName].length,
+					executedAt: new Date().toISOString(),
+				};
+			}
+			break;
+		}
 		case 'telegram-send':
 		case 'slack-send':
 		case 'discord-send':
-		case 'google-sheets':
 		case 'notion-action':
 		case 'postgres-sql':
 		case 'github-action': {

@@ -234,7 +234,11 @@
 						<h1>AI Agent Studio <span class="ah-pill success" style="vertical-align:middle;margin-left:6px;">No API Key Required</span></h1>
 						<p>কোনো API Key ছাড়াই আপনার নিজস্ব AI Agent তৈরি করুন, চ্যাট করুন, ওয়েব রিসার্চ করুন এবং ১ ক্লিকে ওয়ার্কফ্লো বানান।</p>
 					</div>
-					<button id="btn-add-agent-node" class="ah-btn-secondary">+ Add AI Agent to Canvas</button>
+					<div class="ah-integrations-actions">
+						<span id="ai-studio-login-pill" class="ah-pill neutral">Not Signed In</span>
+						<button id="btn-ai-studio-login" class="ah-btn-primary">🔑 AI Agent Login</button>
+						<button id="btn-add-agent-node" class="ah-btn-secondary">+ Add AI Agent to Canvas</button>
+					</div>
 				</div>
 
 				<div class="ah-agent-studio-grid">
@@ -367,11 +371,16 @@
 			<section id="view-credentials" class="ah-view ah-page-view">
 				<div class="ah-page-header">
 					<div>
-						<h1>Credentials</h1>
-						<p>Store API keys &amp; tokens securely in your local browser storage for HTTP and AI nodes.</p>
+						<h1>Credentials &amp; Account Connections</h1>
+						<p>Connect your Google Account (Sheets, Drive, Gmail), AI Agent Account, and API tokens.</p>
 					</div>
-					<button id="btn-add-credential" class="ah-btn-primary">+ Add Credential</button>
+					<div class="ah-integrations-actions">
+						<button id="btn-open-google-login" class="ah-btn-secondary">🔵 Google Login</button>
+						<button id="btn-open-ai-login" class="ah-btn-secondary">🤖 AI Agent Login</button>
+						<button id="btn-add-credential" class="ah-btn-primary">+ Add Credential</button>
+					</div>
 				</div>
+				<div id="connected-accounts-bar" class="ah-cards-grid" style="margin-bottom:18px;"></div>
 				<div id="credentials-list" class="ah-cards-grid"></div>
 			</section>
 
@@ -545,6 +554,7 @@
 				</label>
 				<div id="signin-error" class="ah-form-error hidden"></div>
 				<button type="submit" class="ah-btn-primary ah-full-btn">Sign In to Studio</button>
+				<button type="button" id="btn-auth-google-quick" class="ah-btn-secondary ah-full-btn">🔵 Continue with Google Account</button>
 				<div class="ah-auth-switch-hint">
 					Don't have an account? <button type="button" class="ah-link-btn" id="link-to-signup">Create one now</button>
 				</div>
@@ -572,6 +582,83 @@
 				<button type="submit" class="ah-btn-primary ah-full-btn">Create Account</button>
 				<div class="ah-auth-switch-hint">
 					Already have an account? <button type="button" class="ah-link-btn" id="link-to-signin">Sign In</button>
+				</div>
+			</form>
+		</div>
+	</div>
+
+	<!-- Google Account Login Modal (Google Sheets, Drive, Gmail, Docs) -->
+	<div id="google-auth-modal-backdrop" class="ah-modal-backdrop hidden">
+		<div class="ah-small-modal ah-auth-modal">
+			<div class="ah-modal-header">
+				<div class="ah-auth-brand">
+					<div class="ah-catalog-icon" style="background:linear-gradient(135deg,#16a34a,#2563eb)">G</div>
+					<div>
+						<h3>Sign in with Google</h3>
+						<span class="ah-auth-sub">Connect Google Sheets, Drive &amp; Gmail</span>
+					</div>
+				</div>
+				<button id="btn-close-google-modal" class="ah-icon-btn" aria-label="Close">✕</button>
+			</div>
+			<form id="google-auth-form" class="ah-params-form">
+				<label class="ah-field">
+					<span>Google Email Address</span>
+					<input id="google-login-email" type="email" required placeholder="yourname@gmail.com" />
+				</label>
+				<label class="ah-field">
+					<span>Account Name</span>
+					<input id="google-login-name" type="text" required placeholder="e.g., Sazib Workspace" />
+				</label>
+				<label class="ah-field">
+					<span>Google OAuth Access Token (Optional — for live Google Sheet API)</span>
+					<input id="google-login-token" type="password" placeholder="ya29.a0... (leave blank for built-in Sheet sync)" />
+				</label>
+				<label class="ah-field">
+					<span>Google Apps Script Web App URL (Optional alternative)</span>
+					<input id="google-login-script-url" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
+				</label>
+				<div class="ah-card-actions">
+					<button type="submit" class="ah-btn-primary ah-full-btn">✓ Connect Google Account</button>
+					<button type="button" id="btn-google-disconnect" class="ah-btn-danger hidden">Disconnect</button>
+				</div>
+			</form>
+		</div>
+	</div>
+
+	<!-- AI Agent Login & Provider Setup Modal -->
+	<div id="ai-auth-modal-backdrop" class="ah-modal-backdrop hidden">
+		<div class="ah-small-modal ah-auth-modal">
+			<div class="ah-modal-header">
+				<div class="ah-auth-brand">
+					<div class="ah-catalog-icon" style="background:linear-gradient(135deg,#7c3aed,#06b6d4)">AI</div>
+					<div>
+						<h3>AI Agent Login &amp; Setup</h3>
+						<span class="ah-auth-sub">Sign in Free (No API Key) or connect Provider</span>
+					</div>
+				</div>
+				<button id="btn-close-ai-modal" class="ah-icon-btn" aria-label="Close">✕</button>
+			</div>
+			<form id="ai-auth-form" class="ah-params-form">
+				<label class="ah-field">
+					<span>AI Agent Account Email / Name</span>
+					<input id="ai-login-email" type="text" required placeholder="sazib@gmail.com or Sazib AI" />
+				</label>
+				<label class="ah-field">
+					<span>AI Provider Mode</span>
+					<select id="ai-login-provider">
+						<option value="keyless">Free Keyless AI Agent (No API Key Needed)</option>
+						<option value="gemini">Google Gemini (Optional API Key)</option>
+						<option value="openai">OpenAI ChatGPT (Optional API Key)</option>
+						<option value="claude">Anthropic Claude (Optional API Key)</option>
+					</select>
+				</label>
+				<label id="ai-login-key-wrap" class="ah-field hidden">
+					<span>Provider API Key (Optional)</span>
+					<input id="ai-login-apikey" type="password" placeholder="Paste key only if using external provider..." />
+				</label>
+				<div class="ah-card-actions">
+					<button type="submit" class="ah-btn-primary ah-full-btn">✓ Sign In &amp; Activate AI Agent</button>
+					<button type="button" id="btn-ai-disconnect" class="ah-btn-danger hidden">Sign Out</button>
 				</div>
 			</form>
 		</div>

@@ -1,3 +1,4 @@
+import { renderBrandIconHtml } from './brand-icons.js';
 import { executeSingleNode, normalizeImportedWorkflow, runWorkflow } from './engine.js';
 import { runKeylessAiAgent } from './free-ai-agent.js';
 import { getNodeDef, INTEGRATION_CATEGORIES, INTEGRATION_DIRECTORY, NODE_CATALOG, SERVICE_DIRECTORY, TEMPLATES } from './nodes.js';
@@ -11,6 +12,8 @@ const STORAGE_KEYS = {
 	theme: 'ah_theme_v1',
 	users: 'ah_users_v1',
 	session: 'ah_session_v1',
+	googleAccount: 'ah_google_account_v1',
+	aiAccount: 'ah_ai_account_v1',
 };
 
 const state = {
@@ -21,6 +24,8 @@ const state = {
 	variables: [],
 	users: [],
 	currentUser: null,
+	googleAccount: null,
+	aiAccount: null,
 	nodeRunData: {},
 	selectedNodeId: null,
 	inspectingNodeId: null,
@@ -104,6 +109,16 @@ function saveToStorage() {
 	localStorage.setItem(STORAGE_KEYS.executions, JSON.stringify(state.executions.slice(0, 60)));
 	localStorage.setItem(STORAGE_KEYS.credentials, JSON.stringify(state.credentials));
 	localStorage.setItem(STORAGE_KEYS.variables, JSON.stringify(state.variables));
+	if (state.googleAccount) {
+		localStorage.setItem(STORAGE_KEYS.googleAccount, JSON.stringify(state.googleAccount));
+	} else {
+		localStorage.removeItem(STORAGE_KEYS.googleAccount);
+	}
+	if (state.aiAccount) {
+		localStorage.setItem(STORAGE_KEYS.aiAccount, JSON.stringify(state.aiAccount));
+	} else {
+		localStorage.removeItem(STORAGE_KEYS.aiAccount);
+	}
 	$('#save-status').textContent = 'Saved';
 	updateBadges();
 }
@@ -116,6 +131,8 @@ function loadFromStorage() {
 		state.variables = JSON.parse(localStorage.getItem(STORAGE_KEYS.variables) || '[]');
 		state.users = JSON.parse(localStorage.getItem(STORAGE_KEYS.users) || '[]');
 		state.currentUser = JSON.parse(localStorage.getItem(STORAGE_KEYS.session) || 'null');
+		state.googleAccount = JSON.parse(localStorage.getItem(STORAGE_KEYS.googleAccount) || 'null');
+		state.aiAccount = JSON.parse(localStorage.getItem(STORAGE_KEYS.aiAccount) || 'null');
 	} catch {
 		state.workflows = [];
 		state.executions = [];
@@ -123,6 +140,8 @@ function loadFromStorage() {
 		state.variables = [];
 		state.users = [];
 		state.currentUser = null;
+		state.googleAccount = null;
+		state.aiAccount = null;
 	}
 
 	if (state.variables.length === 0) {
@@ -464,7 +483,7 @@ function renderNodes() {
 			</div>
 			<div class="ah-node-status">${statusLabel}</div>
 			${!def.isTrigger ? '<div class="ah-port ah-port-in" data-port="in" title="Input"></div>' : ''}
-			<div class="ah-node-icon" style="background:${def.color}">${def.icon}</div>
+			<div class="ah-node-icon" style="background:${def.color}">${renderBrandIconHtml(def, 21)}</div>
 			<div class="ah-node-info">
 				<div class="ah-node-title">${escapeHtml(node.name)}</div>
 				<div class="ah-node-sub">${node.disabled ? 'Disabled' : escapeHtml(def.name)}</div>
@@ -624,7 +643,12 @@ async function runSingleNodeById(nodeId) {
 	state.nodeRunData[node.id] = { status: 'running' };
 	renderNodes();
 	try {
-		const res = await executeSingleNode(node, prevOutput, { vars: getVarsMap(), credentials: state.credentials });
+		const res = await executeSingleNode(node, prevOutput, {
+			vars: getVarsMap(),
+			credentials: state.credentials,
+			googleAccount: state.googleAccount,
+			aiAccount: state.aiAccount,
+		});
 		state.nodeRunData[node.id] = { status: 'success', input: prevOutput, output: res.output, durationMs: res.durationMs };
 		renderNodes();
 		if (state.inspectingNodeId === node.id) {
@@ -681,7 +705,7 @@ function renderNodeCatalog(filter = '') {
 			const row = document.createElement('div');
 			row.className = 'ah-catalog-item';
 			row.innerHTML = `
-				<div class="ah-catalog-icon" style="background:${def.color}">${def.icon}</div>
+				<div class="ah-catalog-icon" style="background:${def.color}">${renderBrandIconHtml(def, 19)}</div>
 				<div>
 					<div class="ah-catalog-name">${escapeHtml(def.name)}</div>
 					<div class="ah-catalog-desc">${escapeHtml(def.subtitle)}</div>
@@ -734,7 +758,7 @@ function openNodeModal(nodeId) {
 
 	state.inspectingNodeId = nodeId;
 	$('#modal-node-icon').style.background = def.color;
-	$('#modal-node-icon').textContent = def.icon;
+	$('#modal-node-icon').innerHTML = renderBrandIconHtml(def, 22);
 	$('#modal-node-name').value = node.name;
 	$('#modal-node-type').textContent = `${def.category} • ${def.name}`;
 
@@ -752,6 +776,14 @@ function openNodeModal(nodeId) {
 
 	const form = $('#modal-params-form');
 	form.innerHTML = '';
+	const isGoogleNode = def.type === 'google-sheets' || def.type === 'gmail' || def.type.startsWith('int-google');
+	const isAiNode = def.type === 'ai-agent' || def.category === 'AI & Artificial Intelligence';
+	if (isGoogleNode) {
+		form.appendChild(createAccountConnectBanner('google'));
+	}
+	if (isAiNode) {
+		form.appendChild(createAccountConnectBanner('ai'));
+	}
 	for (const field of def.fields || []) {
 		const wrap = document.createElement('label');
 		wrap.className = 'ah-field';
@@ -844,7 +876,12 @@ async function executeCurrentWorkflow() {
 				}
 			},
 		},
-		{ vars: getVarsMap(), credentials: state.credentials },
+		{
+			vars: getVarsMap(),
+			credentials: state.credentials,
+			googleAccount: state.googleAccount,
+			aiAccount: state.aiAccount,
+		},
 	);
 
 	const totalMs = Date.now() - startedAt;
@@ -1035,6 +1072,7 @@ function renderStudioChat() {
 function renderAiAgentStudio() {
 	renderSavedAgentsList();
 	renderStudioChat();
+	renderAiStudioLoginState();
 }
 
 async function sendAgentStudioMessage(promptText) {
@@ -1107,7 +1145,12 @@ async function testSingleService(svc) {
 		name: svc.title,
 		params: structuredClone(def.defaultParams || {}),
 	};
-	const res = await executeSingleNode(testNode, sampleInput, { vars: getVarsMap(), credentials: state.credentials });
+	const res = await executeSingleNode(testNode, sampleInput, {
+		vars: getVarsMap(),
+		credentials: state.credentials,
+		googleAccount: state.googleAccount,
+		aiAccount: state.aiAccount,
+	});
 	serviceTestCache[svc.id] = { status: 'PASS', durationMs: res.durationMs, output: res.output };
 	return serviceTestCache[svc.id];
 }
@@ -1124,7 +1167,7 @@ function renderServicesHub() {
 		card.innerHTML = `
 			<div class="ah-card-top">
 				<div style="display:flex;align-items:center;gap:10px;">
-					<div class="ah-catalog-icon" style="background:${svc.color}">${svc.icon}</div>
+					<div class="ah-catalog-icon" style="background:${svc.color}">${renderBrandIconHtml(getNodeDef(svc.nodeType), 19)}</div>
 					<div>
 						<div class="ah-card-title">${escapeHtml(svc.title)}</div>
 						<div style="font-size:12px;color:#22d3ee;font-weight:600">${escapeHtml(svc.bnTitle)}</div>
@@ -1176,7 +1219,12 @@ async function testSingleIntegration(entry) {
 		name: entry.name,
 		params: structuredClone(def.defaultParams || {}),
 	};
-	const res = await executeSingleNode(testNode, sampleInput, { vars: getVarsMap(), credentials: state.credentials });
+	const res = await executeSingleNode(testNode, sampleInput, {
+		vars: getVarsMap(),
+		credentials: state.credentials,
+		googleAccount: state.googleAccount,
+		aiAccount: state.aiAccount,
+	});
 	integrationTestCache[entry.type] = { status: 'PASS', durationMs: res.durationMs, output: res.output };
 	return integrationTestCache[entry.type];
 }
@@ -1222,7 +1270,7 @@ function renderIntegrationsHub() {
 		card.innerHTML = `
 			<div class="ah-card-top">
 				<div style="display:flex;align-items:center;gap:10px;">
-					<div class="ah-catalog-icon" style="background:${entry.color}">${entry.icon}</div>
+					<div class="ah-catalog-icon" style="background:${entry.color}">${renderBrandIconHtml(entry, 19)}</div>
 					<div>
 						<div class="ah-card-title">${escapeHtml(entry.name)}</div>
 						<div style="font-size:11.5px;color:var(--text-muted)">${escapeHtml(entry.subtitle)}</div>
@@ -1271,7 +1319,12 @@ function syncSchedulers() {
 
 		const secs = Math.max(10, Number(schedNode.params?.intervalSeconds) || 30);
 		const timerId = setInterval(async () => {
-			const { logs } = await runWorkflow(wf, {}, { vars: getVarsMap(), credentials: state.credentials });
+			const { logs } = await runWorkflow(wf, {}, {
+				vars: getVarsMap(),
+				credentials: state.credentials,
+				googleAccount: state.googleAccount,
+				aiAccount: state.aiAccount,
+			});
 			state.executions.unshift({
 				id: uid('exec'),
 				workflowId: wf.id,
@@ -1371,7 +1424,169 @@ function renderExecutionsView() {
 	}
 }
 
+function renderAiStudioLoginState() {
+	const pill = $('#ai-studio-login-pill');
+	const btn = $('#btn-ai-studio-login');
+	if (!pill) return;
+	if (state.aiAccount) {
+		const modeLabel = state.aiAccount.provider === 'keyless' ? 'Keyless Free' : state.aiAccount.provider.toUpperCase();
+		pill.className = 'ah-pill success';
+		pill.textContent = `✓ ${state.aiAccount.email} (${modeLabel})`;
+		if (btn) btn.textContent = '⚙ AI Account';
+	} else {
+		pill.className = 'ah-pill neutral';
+		pill.textContent = 'Keyless Mode (Guest)';
+		if (btn) btn.textContent = '🤖 Sign in AI Agent';
+	}
+}
+
+function createAccountConnectBanner(kind) {
+	const banner = document.createElement('div');
+	banner.className = 'ah-account-connect-banner';
+	if (kind === 'google') {
+		const connected = Boolean(state.googleAccount);
+		const iconHtml = renderBrandIconHtml({ type: 'int-google-sheets', category: 'Google Workspace', name: 'Google' }, 18);
+		banner.innerHTML = `
+			<div style="display:flex;align-items:center;gap:10px;min-width:0;">
+				<div class="ah-catalog-icon" style="background:#ffffff;border:1px solid var(--border);">${iconHtml}</div>
+				<div style="min-width:0;">
+					<div style="font-size:12.5px;font-weight:700;color:var(--text-primary);">${connected ? 'Google Account Connected' : 'Google Account Login'}</div>
+					<div style="font-size:11.5px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${connected ? escapeHtml(`${state.googleAccount.email}${state.googleAccount.appsScriptUrl ? ' • Live Apps Script' : state.googleAccount.oauthToken ? ' • OAuth Token' : ' • Workspace Sync'}`) : 'Google Sheets ও Workspace চালাতে লগইন করুন'}</div>
+				</div>
+			</div>
+			<button type="button" class="ah-btn-secondary ah-xs-btn">${connected ? 'Manage' : 'Sign in Google'}</button>
+		`;
+		banner.querySelector('button').addEventListener('click', () => openGoogleLoginModal());
+		return banner;
+	}
+
+	const connected = Boolean(state.aiAccount);
+	const iconHtml = renderBrandIconHtml({ type: 'ai-agent', category: 'AI', name: 'AI Agent' }, 18);
+	const modeLabel = connected
+		? (state.aiAccount.provider === 'keyless' ? 'Free Keyless AI (No API Key)' : `${state.aiAccount.provider.toUpperCase()} Connected`)
+		: 'Free Keyless AI অথবা API Provider লগইন করুন';
+	banner.innerHTML = `
+		<div style="display:flex;align-items:center;gap:10px;min-width:0;">
+			<div class="ah-catalog-icon" style="background:linear-gradient(135deg,#0891b2,#6366f1);">${iconHtml}</div>
+			<div style="min-width:0;">
+				<div style="font-size:12.5px;font-weight:700;color:var(--text-primary);">${connected ? `AI Agent: ${escapeHtml(state.aiAccount.email)}` : 'AI Agent Account Login'}</div>
+				<div style="font-size:11.5px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(modeLabel)}</div>
+			</div>
+		</div>
+		<button type="button" class="ah-btn-secondary ah-xs-btn">${connected ? 'Manage' : 'Sign in AI Agent'}</button>
+	`;
+	banner.querySelector('button').addEventListener('click', () => openAiLoginModal());
+	return banner;
+}
+
+function toggleAiKeyField() {
+	const prov = $('#ai-login-provider')?.value || 'keyless';
+	const wrap = $('#ai-login-key-wrap');
+	if (wrap) {
+		wrap.style.display = prov === 'keyless' ? 'none' : 'flex';
+	}
+}
+
+function openGoogleLoginModal() {
+	const emailEl = $('#google-login-email');
+	const nameEl = $('#google-login-name');
+	const tokenEl = $('#google-login-token');
+	const scriptEl = $('#google-login-script-url');
+	const disBtn = $('#btn-google-disconnect');
+	if (emailEl) emailEl.value = state.googleAccount?.email || state.currentUser?.email || '';
+	if (nameEl) nameEl.value = state.googleAccount?.name || state.currentUser?.name || '';
+	if (tokenEl) tokenEl.value = state.googleAccount?.oauthToken || '';
+	if (scriptEl) scriptEl.value = state.googleAccount?.appsScriptUrl || '';
+	if (disBtn) disBtn.classList.toggle('hidden', !state.googleAccount);
+	$('#google-auth-modal-backdrop')?.classList.remove('hidden');
+}
+
+function closeGoogleLoginModal() {
+	$('#google-auth-modal-backdrop')?.classList.add('hidden');
+}
+
+function openAiLoginModal() {
+	const emailEl = $('#ai-login-email');
+	const provEl = $('#ai-login-provider');
+	const keyEl = $('#ai-login-apikey');
+	const disBtn = $('#btn-ai-disconnect');
+	if (emailEl) emailEl.value = state.aiAccount?.email || state.currentUser?.email || 'personal-agent@automation-helper.app';
+	if (provEl) provEl.value = state.aiAccount?.provider || 'keyless';
+	if (keyEl) keyEl.value = state.aiAccount?.apiKey || '';
+	if (disBtn) disBtn.classList.toggle('hidden', !state.aiAccount);
+	toggleAiKeyField();
+	$('#ai-auth-modal-backdrop')?.classList.remove('hidden');
+}
+
+function closeAiLoginModal() {
+	$('#ai-auth-modal-backdrop')?.classList.add('hidden');
+}
+
+function renderConnectedAccountsBar() {
+	const bar = $('#connected-accounts-bar');
+	if (!bar) return;
+	bar.innerHTML = '';
+
+	const gWrap = document.createElement('div');
+	gWrap.className = 'ah-card';
+	const gConnected = Boolean(state.googleAccount);
+	gWrap.innerHTML = `
+		<div class="ah-card-top">
+			<div style="display:flex;align-items:center;gap:10px;">
+				<div class="ah-catalog-icon" style="background:#ffffff;border:1px solid var(--border);">${renderBrandIconHtml({ type: 'int-google-sheets', name: 'Google' }, 19)}</div>
+				<div>
+					<div class="ah-card-title">Google Account (Sheets & Workspace)</div>
+					<div style="font-size:12px;color:var(--text-muted)">${gConnected ? escapeHtml(state.googleAccount.email) : 'Not connected yet'}</div>
+				</div>
+			</div>
+			<span class="ah-pill ${gConnected ? 'success' : 'neutral'}">${gConnected ? '✓ Connected' : 'Guest'}</span>
+		</div>
+		<div class="ah-card-actions" style="margin-top:10px;">
+			<button type="button" class="ah-btn-primary ah-xs-btn btn-manage-google">${gConnected ? 'Update / Switch' : 'Sign in with Google'}</button>
+			${gConnected ? '<button type="button" class="ah-btn-danger ah-xs-btn btn-logout-google">Disconnect</button>' : ''}
+		</div>
+	`;
+	gWrap.querySelector('.btn-manage-google').addEventListener('click', openGoogleLoginModal);
+	gWrap.querySelector('.btn-logout-google')?.addEventListener('click', () => {
+		state.googleAccount = null;
+		saveToStorage();
+		renderConnectedAccountsBar();
+		toast('Google Account disconnected', 'info');
+	});
+	bar.appendChild(gWrap);
+
+	const aWrap = document.createElement('div');
+	aWrap.className = 'ah-card';
+	const aConnected = Boolean(state.aiAccount);
+	aWrap.innerHTML = `
+		<div class="ah-card-top">
+			<div style="display:flex;align-items:center;gap:10px;">
+				<div class="ah-catalog-icon" style="background:linear-gradient(135deg,#0891b2,#6366f1);">${renderBrandIconHtml({ type: 'ai-agent', name: 'AI Agent' }, 19)}</div>
+				<div>
+					<div class="ah-card-title">AI Agent Account</div>
+					<div style="font-size:12px;color:var(--text-muted)">${aConnected ? escapeHtml(`${state.aiAccount.email} • ${state.aiAccount.provider}`) : 'Free Keyless Guest Mode'}</div>
+				</div>
+			</div>
+			<span class="ah-pill ${aConnected ? 'success' : 'neutral'}">${aConnected ? '✓ Active' : 'Guest'}</span>
+		</div>
+		<div class="ah-card-actions" style="margin-top:10px;">
+			<button type="button" class="ah-btn-primary ah-xs-btn btn-manage-ai">${aConnected ? 'Manage AI Login' : 'Sign in AI Agent'}</button>
+			${aConnected ? '<button type="button" class="ah-btn-danger ah-xs-btn btn-logout-ai">Disconnect</button>' : ''}
+		</div>
+	`;
+	aWrap.querySelector('.btn-manage-ai').addEventListener('click', openAiLoginModal);
+	aWrap.querySelector('.btn-logout-ai')?.addEventListener('click', () => {
+		state.aiAccount = null;
+		saveToStorage();
+		renderConnectedAccountsBar();
+		renderAiStudioLoginState();
+		toast('AI Agent account disconnected', 'info');
+	});
+	bar.appendChild(aWrap);
+}
+
 function renderCredentialsView() {
+	renderConnectedAccountsBar();
 	const grid = $('#credentials-list');
 	if (state.credentials.length === 0) {
 		grid.innerHTML = '<div class="ah-card"><div class="ah-card-meta">No credentials saved yet. Click <strong>+ Add Credential</strong> to store an OpenAI, Gemini, Telegram, or HTTP Bearer key locally.</div></div>';
@@ -2013,12 +2228,104 @@ function setupEvents() {
 		btn.textContent = '▶ Test All Integrations';
 		toast(`Verified ${passed}/${INTEGRATION_DIRECTORY.length} integrations!`, passed === INTEGRATION_DIRECTORY.length ? 'success' : 'error');
 	});
+
+	// Google Account Login & AI Agent Account Login modals
+	$('#btn-open-google-login')?.addEventListener('click', openGoogleLoginModal);
+	$('#btn-open-ai-login')?.addEventListener('click', openAiLoginModal);
+	$('#btn-ai-studio-login')?.addEventListener('click', openAiLoginModal);
+	$('#btn-auth-google-quick')?.addEventListener('click', () => {
+		$('#auth-modal-backdrop')?.classList.add('hidden');
+		openGoogleLoginModal();
+	});
+	$('#btn-close-google-modal')?.addEventListener('click', closeGoogleLoginModal);
+	$('#google-auth-modal-backdrop')?.addEventListener('click', (e) => {
+		if (e.target === $('#google-auth-modal-backdrop')) closeGoogleLoginModal();
+	});
+	$('#google-auth-form')?.addEventListener('submit', (e) => {
+		e.preventDefault();
+		const email = ($('#google-login-email')?.value || '').trim();
+		if (!email) return toast('Google email লিখুন', 'error');
+		const name = ($('#google-login-name')?.value || '').trim() || email.split('@')[0];
+		const oauthToken = ($('#google-login-token')?.value || '').trim();
+		const appsScriptUrl = ($('#google-login-script-url')?.value || '').trim();
+		state.googleAccount = {
+			email,
+			name,
+			oauthToken,
+			appsScriptUrl,
+			connectedAt: new Date().toISOString(),
+		};
+		if (!state.currentUser) {
+			state.currentUser = { id: uid('user'), name, email };
+			localStorage.setItem(STORAGE_KEYS.session, JSON.stringify(state.currentUser));
+			renderAuthState();
+		}
+		saveToStorage();
+		renderConnectedAccountsBar();
+		if (state.inspectingNodeId && !$('#node-modal-backdrop')?.classList.contains('hidden')) {
+			openNodeModal(state.inspectingNodeId);
+		}
+		closeGoogleLoginModal();
+		toast(`Google Account connected: ${email}`, 'success');
+	});
+	$('#btn-google-disconnect')?.addEventListener('click', () => {
+		state.googleAccount = null;
+		saveToStorage();
+		renderConnectedAccountsBar();
+		if (state.inspectingNodeId && !$('#node-modal-backdrop')?.classList.contains('hidden')) {
+			openNodeModal(state.inspectingNodeId);
+		}
+		closeGoogleLoginModal();
+		toast('Google Account disconnected', 'info');
+	});
+
+	$('#btn-close-ai-modal')?.addEventListener('click', closeAiLoginModal);
+	$('#ai-auth-modal-backdrop')?.addEventListener('click', (e) => {
+		if (e.target === $('#ai-auth-modal-backdrop')) closeAiLoginModal();
+	});
+	$('#ai-login-provider')?.addEventListener('change', toggleAiKeyField);
+	$('#ai-auth-form')?.addEventListener('submit', (e) => {
+		e.preventDefault();
+		const email = ($('#ai-login-email')?.value || '').trim();
+		if (!email) return toast('Email অথবা Account ID দিন', 'error');
+		const provider = $('#ai-login-provider')?.value || 'keyless';
+		const apiKey = ($('#ai-login-apikey')?.value || '').trim();
+		if (provider !== 'keyless' && !apiKey) {
+			return toast(`${provider.toUpperCase()} API Key দিন অথবা Free Keyless বেছে নিন`, 'error');
+		}
+		state.aiAccount = {
+			email,
+			provider,
+			apiKey: provider === 'keyless' ? '' : apiKey,
+			connectedAt: new Date().toISOString(),
+		};
+		saveToStorage();
+		renderConnectedAccountsBar();
+		renderAiStudioLoginState();
+		if (state.inspectingNodeId && !$('#node-modal-backdrop')?.classList.contains('hidden')) {
+			openNodeModal(state.inspectingNodeId);
+		}
+		closeAiLoginModal();
+		toast(`AI Agent signed in (${provider === 'keyless' ? 'Free Keyless' : provider.toUpperCase()})`, 'success');
+	});
+	$('#btn-ai-disconnect')?.addEventListener('click', () => {
+		state.aiAccount = null;
+		saveToStorage();
+		renderConnectedAccountsBar();
+		renderAiStudioLoginState();
+		if (state.inspectingNodeId && !$('#node-modal-backdrop')?.classList.contains('hidden')) {
+			openNodeModal(state.inspectingNodeId);
+		}
+		closeAiLoginModal();
+		toast('AI Agent account disconnected', 'info');
+	});
 }
 
 // Boot
 loadFromStorage();
 setupEvents();
 renderAuthState();
+renderAiStudioLoginState();
 renderNodeCatalog();
 renderNodes();
 fitCanvasToDisplay();

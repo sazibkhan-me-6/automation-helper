@@ -753,12 +753,20 @@ export const NODE_CATALOG = [
 		category: 'API & Database',
 		icon: '📗',
 		color: 'linear-gradient(135deg,#16a34a,#15803d)',
-		subtitle: 'Append or read spreadsheet rows',
-		defaultParams: { operation: 'Append Row', sheetName: 'Leads_2026', columns: 'name, email, status' },
+		subtitle: 'Append, read, or update spreadsheet rows',
+		defaultParams: {
+			operation: 'Append Row',
+			spreadsheetId: '',
+			sheetName: 'Leads_2026',
+			columns: 'name, email, status',
+			rowValuesJson: '{\n  "name": "{{ $json.name || \'Tariq Hasan\' }}",\n  "email": "{{ $json.email || \'tariq@business.io\' }}",\n  "status": "Updated"\n}',
+		},
 		fields: [
 			{ key: 'operation', label: 'Operation', type: 'select', options: ['Append Row', 'Read Rows', 'Update Row'] },
-			{ key: 'sheetName', label: 'Sheet Name', type: 'text' },
+			{ key: 'spreadsheetId', label: 'Google Spreadsheet ID (optional for live Google API)', type: 'text' },
+			{ key: 'sheetName', label: 'Sheet / Tab Name', type: 'text' },
 			{ key: 'columns', label: 'Mapped Columns', type: 'text' },
+			{ key: 'rowValuesJson', label: 'Row Values (JSON)', type: 'code' },
 		],
 	},
 	{
