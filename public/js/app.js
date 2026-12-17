@@ -168,6 +168,10 @@ function applyTheme(theme) {
 	if (topbarBtn) {
 		topbarBtn.textContent = resolved === 'light' ? '☀️ Day' : '🌙 Night';
 	}
+	const mobileThemeBtn = $('#btn-mobile-theme');
+	if (mobileThemeBtn) {
+		mobileThemeBtn.textContent = resolved === 'light' ? '☀️' : '🌙';
+	}
 }
 
 async function hashPassword(password) {
@@ -217,11 +221,16 @@ function renderAuthState() {
 	$('#sidebar-auth-actions')?.classList.toggle('hidden', Boolean(user));
 	$('#btn-sidebar-signout')?.classList.toggle('hidden', !user);
 
-	// Topbar
+	// Topbar & Mobile Bar
 	$('#topbar-auth-group')?.classList.toggle('hidden', Boolean(user));
 	$('#topbar-user-badge')?.classList.toggle('hidden', !user);
 	if ($('#topbar-user-avatar')) $('#topbar-user-avatar').textContent = initial;
 	if ($('#topbar-user-name')) $('#topbar-user-name').textContent = user ? user.name : 'Guest';
+
+	const mobileAuthBtn = $('#btn-mobile-auth');
+	if (mobileAuthBtn) {
+		mobileAuthBtn.textContent = user ? user.name.split(' ')[0] : 'Sign In';
+	}
 
 	// Settings view
 	const summary = $('#settings-account-summary');
@@ -235,7 +244,17 @@ function renderAuthState() {
 	$('#btn-settings-signout')?.classList.toggle('hidden', !user);
 }
 
-/* ==================== VIEW NAVIGATION ==================== */
+/* ==================== MOBILE SIDEBAR & VIEW NAVIGATION ==================== */
+function openMobileSidebar() {
+	$('#sidebar')?.classList.add('mobile-open');
+	$('#sidebar-backdrop')?.classList.remove('hidden');
+}
+
+function closeMobileSidebar() {
+	$('#sidebar')?.classList.remove('mobile-open');
+	$('#sidebar-backdrop')?.classList.add('hidden');
+}
+
 function switchView(viewName) {
 	$$('.ah-nav-item[data-view]').forEach((btn) => {
 		btn.classList.toggle('active', btn.dataset.view === viewName);
@@ -243,6 +262,8 @@ function switchView(viewName) {
 	$$('.ah-view').forEach((v) => v.classList.remove('active'));
 	$(`#view-${viewName}`)?.classList.add('active');
 	$('#editor-header').style.display = viewName === 'editor' ? 'flex' : 'none';
+	$('#mobile-page-bar')?.classList.toggle('visible-on-page', viewName !== 'editor');
+	closeMobileSidebar();
 
 	if (viewName === 'services') renderServicesHub();
 	if (viewName === 'integrations') renderIntegrationsHub();
@@ -257,6 +278,41 @@ function switchView(viewName) {
 function applyCanvasTransform() {
 	$('#canvas-world').style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`;
 	$('#zoom-level').textContent = `${Math.round(state.zoom * 100)}%`;
+}
+
+function fitCanvasToDisplay() {
+	const viewport = $('#canvas-viewport');
+	const wf = currentWorkflow();
+	if (!viewport || !wf || wf.nodes.length === 0) {
+		state.zoom = 1;
+		state.panX = 24;
+		state.panY = 40;
+		return applyCanvasTransform();
+	}
+
+	const rect = viewport.getBoundingClientRect();
+	const vw = rect.width || window.innerWidth;
+	const vh = rect.height || window.innerHeight - 120;
+
+	let minX = Infinity;
+	let minY = Infinity;
+	let maxX = -Infinity;
+	let maxY = -Infinity;
+	for (const n of wf.nodes) {
+		minX = Math.min(minX, n.x);
+		minY = Math.min(minY, n.y);
+		maxX = Math.max(maxX, n.x + 210);
+		maxY = Math.max(maxY, n.y + 72);
+	}
+
+	const contentW = Math.max(maxX - minX, 240);
+	const contentH = Math.max(maxY - minY, 120);
+	const pad = vw < 640 ? 28 : 64;
+	const fitScale = Math.min((vw - pad * 2) / contentW, (vh - pad * 2 - 48) / contentH, 1.0);
+	state.zoom = Math.max(0.45, Math.min(1.15, Number(fitScale.toFixed(2))));
+	state.panX = Math.round((vw - contentW * state.zoom) / 2 - minX * state.zoom);
+	state.panY = Math.round(Math.max(48, (vh - contentH * state.zoom) / 2 - minY * state.zoom - 20));
+	applyCanvasTransform();
 }
 
 function getPortPosition(node, side, portName = 'main') {
@@ -449,7 +505,7 @@ function renderNodes() {
 			deleteNodeById(node.id);
 		});
 
-		// Select & drag node
+		// Select & drag node (mouse + touch)
 		el.addEventListener('mousedown', (e) => {
 			if (e.target.classList.contains('ah-port') || e.target.closest('.ah-node-toolbar')) return;
 			e.stopPropagation();
@@ -457,6 +513,24 @@ function renderNodes() {
 			$$('.ah-node').forEach((n) => n.classList.toggle('selected', n.dataset.nodeId === node.id));
 			state.draggingNode = { node, startX: e.clientX, startY: e.clientY, origX: node.x, origY: node.y, moved: false };
 		});
+
+		let lastTapTime = 0;
+		el.addEventListener('touchstart', (e) => {
+			if (e.target.classList.contains('ah-port') || e.target.closest('.ah-node-toolbar')) return;
+			if (e.touches.length !== 1) return;
+			e.stopPropagation();
+			const now = Date.now();
+			if (now - lastTapTime < 300) {
+				openNodeModal(node.id);
+				lastTapTime = 0;
+				return;
+			}
+			lastTapTime = now;
+			const t = e.touches[0];
+			state.selectedNodeId = node.id;
+			$$('.ah-node').forEach((n) => n.classList.toggle('selected', n.dataset.nodeId === node.id));
+			state.draggingNode = { node, startX: t.clientX, startY: t.clientY, origX: node.x, origY: node.y, moved: false };
+		}, { passive: true });
 
 		// Double-click to open 3-column n8n Inspector
 		el.addEventListener('dblclick', (e) => {
@@ -1219,6 +1293,9 @@ function createNewWorkflow() {
 
 function setupEvents() {
 	$('#btn-collapse-sidebar').addEventListener('click', () => $('#sidebar').classList.toggle('collapsed'));
+	$('#btn-mobile-menu')?.addEventListener('click', openMobileSidebar);
+	$('#btn-mobile-menu-page')?.addEventListener('click', openMobileSidebar);
+	$('#sidebar-backdrop')?.addEventListener('click', closeMobileSidebar);
 	$$('.ah-nav-item[data-view]').forEach((btn) => btn.addEventListener('click', () => switchView(btn.dataset.view)));
 
 	// Day / Night Mode controls
@@ -1237,11 +1314,16 @@ function setupEvents() {
 		toast(next === 'light' ? 'Switched to Day Mode ☀️' : 'Switched to Night Mode 🌙', 'info');
 	};
 	$('#btn-topbar-theme')?.addEventListener('click', toggleDayNight);
+	$('#btn-mobile-theme')?.addEventListener('click', toggleDayNight);
 	$('#btn-settings-theme')?.addEventListener('click', toggleDayNight);
 
 	// Sign In / Sign Up Modal controls
 	$('#btn-open-signin')?.addEventListener('click', () => openAuthModal('signin'));
 	$('#btn-open-signup')?.addEventListener('click', () => openAuthModal('signup'));
+	$('#btn-mobile-auth')?.addEventListener('click', () => {
+		if (!state.currentUser) openAuthModal('signin');
+		else switchView('settings');
+	});
 	$('#btn-sidebar-signin')?.addEventListener('click', () => openAuthModal('signin'));
 	$('#btn-sidebar-signup')?.addEventListener('click', () => openAuthModal('signup'));
 	$('#btn-settings-signin')?.addEventListener('click', () => openAuthModal('signin'));
@@ -1438,30 +1520,20 @@ function setupEvents() {
 		e.target.value = '';
 	});
 
-	// Canvas Pan & Zoom
+	// Canvas Pan & Zoom (Mouse + Touch)
 	const viewport = $('#canvas-viewport');
-	viewport.addEventListener('mousedown', (e) => {
-		if (e.target === viewport || e.target.id === 'canvas-world' || e.target.id === 'connections-layer') {
-			state.selectedNodeId = null;
-			$$('.ah-node.selected').forEach((n) => n.classList.remove('selected'));
-			state.isPanning = true;
-			viewport.classList.add('panning');
-			state.panStart = { x: e.clientX - state.panX, y: e.clientY - state.panY };
-		}
-	});
-
-	window.addEventListener('mousemove', (e) => {
+	const handlePanOrDragMove = (clientX, clientY) => {
 		if (state.isPanning) {
-			state.panX = e.clientX - state.panStart.x;
-			state.panY = e.clientY - state.panStart.y;
+			state.panX = clientX - state.panStart.x;
+			state.panY = clientY - state.panStart.y;
 			applyCanvasTransform();
 		} else if (state.draggingNode) {
 			if (!state.draggingNode.moved) {
 				pushUndoSnapshot();
 				state.draggingNode.moved = true;
 			}
-			const dx = (e.clientX - state.draggingNode.startX) / state.zoom;
-			const dy = (e.clientY - state.draggingNode.startY) / state.zoom;
+			const dx = (clientX - state.draggingNode.startX) / state.zoom;
+			const dy = (clientY - state.draggingNode.startY) / state.zoom;
 			state.draggingNode.node.x = Math.round(state.draggingNode.origX + dx);
 			state.draggingNode.node.y = Math.round(state.draggingNode.origY + dy);
 			const nodeEl = $(`.ah-node[data-node-id="${state.draggingNode.node.id}"]`);
@@ -1471,8 +1543,8 @@ function setupEvents() {
 			}
 			renderConnections();
 		} else if (state.draggingNote) {
-			const dx = (e.clientX - state.draggingNote.startX) / state.zoom;
-			const dy = (e.clientY - state.draggingNote.startY) / state.zoom;
+			const dx = (clientX - state.draggingNote.startX) / state.zoom;
+			const dy = (clientY - state.draggingNote.startY) / state.zoom;
 			state.draggingNote.note.x = Math.round(state.draggingNote.origX + dx);
 			state.draggingNote.note.y = Math.round(state.draggingNote.origY + dy);
 			const noteEl = $(`.ah-sticky-note[data-note-id="${state.draggingNote.note.id}"]`);
@@ -1483,14 +1555,14 @@ function setupEvents() {
 		} else if (state.connectingFrom) {
 			const rect = viewport.getBoundingClientRect();
 			state.tempMouse = {
-				x: (e.clientX - rect.left - state.panX) / state.zoom,
-				y: (e.clientY - rect.top - state.panY) / state.zoom,
+				x: (clientX - rect.left - state.panX) / state.zoom,
+				y: (clientY - rect.top - state.panY) / state.zoom,
 			};
 			renderConnections();
 		}
-	});
+	};
 
-	window.addEventListener('mouseup', () => {
+	const handlePanOrDragEnd = () => {
 		if (state.isPanning) {
 			state.isPanning = false;
 			viewport.classList.remove('panning');
@@ -1507,7 +1579,39 @@ function setupEvents() {
 			state.connectingFrom = null;
 			renderConnections();
 		}
+	};
+
+	viewport.addEventListener('mousedown', (e) => {
+		if (e.target === viewport || e.target.id === 'canvas-world' || e.target.id === 'connections-layer') {
+			state.selectedNodeId = null;
+			$$('.ah-node.selected').forEach((n) => n.classList.remove('selected'));
+			state.isPanning = true;
+			viewport.classList.add('panning');
+			state.panStart = { x: e.clientX - state.panX, y: e.clientY - state.panY };
+		}
 	});
+
+	viewport.addEventListener('touchstart', (e) => {
+		if (e.touches.length !== 1) return;
+		if (e.target === viewport || e.target.id === 'canvas-world' || e.target.id === 'connections-layer') {
+			const t = e.touches[0];
+			state.selectedNodeId = null;
+			$$('.ah-node.selected').forEach((n) => n.classList.remove('selected'));
+			state.isPanning = true;
+			state.panStart = { x: t.clientX - state.panX, y: t.clientY - state.panY };
+		}
+	}, { passive: true });
+
+	window.addEventListener('mousemove', (e) => handlePanOrDragMove(e.clientX, e.clientY));
+	window.addEventListener('touchmove', (e) => {
+		if (e.touches.length === 1 && (state.isPanning || state.draggingNode || state.draggingNote)) {
+			const t = e.touches[0];
+			handlePanOrDragMove(t.clientX, t.clientY);
+		}
+	}, { passive: true });
+
+	window.addEventListener('mouseup', handlePanOrDragEnd);
+	window.addEventListener('touchend', handlePanOrDragEnd);
 
 	viewport.addEventListener(
 		'wheel',
@@ -1522,7 +1626,7 @@ function setupEvents() {
 
 	$('#btn-zoom-in').addEventListener('click', () => { state.zoom = Math.min(state.zoom + 0.15, 1.8); applyCanvasTransform(); });
 	$('#btn-zoom-out').addEventListener('click', () => { state.zoom = Math.max(state.zoom - 0.15, 0.45); applyCanvasTransform(); });
-	$('#btn-zoom-fit').addEventListener('click', () => { state.zoom = 1; state.panX = 40; state.panY = 40; applyCanvasTransform(); });
+	$('#btn-zoom-fit').addEventListener('click', fitCanvasToDisplay);
 	$('#btn-tidy-canvas').addEventListener('click', () => {
 		const wf = currentWorkflow();
 		pushUndoSnapshot();
@@ -1650,6 +1754,12 @@ setupEvents();
 renderAuthState();
 renderNodeCatalog();
 renderNodes();
-applyCanvasTransform();
+fitCanvasToDisplay();
 updateBadges();
 syncSchedulers();
+
+window.addEventListener('resize', () => {
+	if (window.innerWidth > 960) {
+		closeMobileSidebar();
+	}
+});

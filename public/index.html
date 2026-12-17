@@ -103,12 +103,31 @@
 				<button type="button" id="btn-sidebar-signout" class="ah-btn-ghost ah-mini-btn ah-nav-label hidden">Sign Out</button>
 			</div>
 		</aside>
+		<div id="sidebar-backdrop" class="ah-sidebar-backdrop hidden"></div>
 
 		<!-- Main Workspace -->
 		<main class="ah-main">
+			<!-- Mobile/Tablet Bar for Non-Editor Views -->
+			<div id="mobile-page-bar" class="ah-mobile-bar">
+				<button type="button" id="btn-mobile-menu-page" class="ah-icon-btn ah-hamburger-btn" aria-label="Open Navigation Menu">
+					<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+				</button>
+				<div class="ah-mobile-brand">
+					<img src="/assets/ah-logo-icon.svg" alt="Automation Helper" class="ah-brand-logo-sm" />
+					<span>Automation Helper</span>
+				</div>
+				<div class="ah-mobile-bar-actions">
+					<button type="button" id="btn-mobile-theme" class="ah-btn-ghost ah-xs-btn" title="Switch Day / Night">🌙</button>
+					<button type="button" id="btn-mobile-auth" class="ah-btn-secondary ah-xs-btn">Sign In</button>
+				</div>
+			</div>
+
 			<!-- Top Bar (Editor Context) -->
 			<header id="editor-header" class="ah-topbar">
 				<div class="ah-topbar-left">
+					<button type="button" id="btn-mobile-menu" class="ah-icon-btn ah-hamburger-btn" aria-label="Open Navigation Menu">
+						<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+					</button>
 					<input id="workflow-name-input" class="ah-workflow-title" type="text" value="My First Automation" aria-label="Workflow Name" />
 					<span class="ah-tag-pill">Personal</span>
 					<span id="save-status" class="ah-save-status">Saved</span>
@@ -222,7 +241,7 @@
 						<h1>Integrations Directory (9 Categories)</h1>
 						<p>Browse, configure, test, or add any AI, Google, Microsoft, Social, CRM, E-commerce, Database, PM, or DevOps integration node.</p>
 					</div>
-					<div style="display:flex;gap:10px;align-items:center;">
+					<div class="ah-integrations-actions">
 						<input id="integrations-search" class="ah-search-pill" type="text" placeholder="Search 120+ integrations..." />
 						<button id="btn-test-all-integrations" class="ah-btn-primary">▶ Test All Integrations</button>
 					</div>
