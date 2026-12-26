@@ -117,7 +117,7 @@ await webhookHandler(
 	{
 		method: 'POST',
 		url: '/api/webhook?path=/webhook/test-pipe&tag=vip',
-		headers: { 'content-type': 'application/json', authorization: 'Bearer super-secret' },
+		headers: { 'content-type': 'application/json', authorization: 'Bearer super-secret', 'x-vercel-oidc-token': 'internal-token' },
 		body: { customer: 'Sazib', plan: 'Pro' },
 	},
 	postRes,
@@ -127,6 +127,7 @@ assert.equal(postRes.out.body.ok, true);
 assert.equal(postRes.out.body.query.tag, 'vip');
 assert.equal(postRes.out.body.body.customer, 'Sazib');
 assert.ok(!String(postRes.out.body.headers.authorization || '').includes('super-secret'));
+assert.equal(postRes.out.body.headers['x-vercel-oidc-token'], undefined);
 
 const pollRes = makeMockRes();
 await webhookHandler({ method: 'GET', url: '/api/webhook?path=/webhook/test-pipe&mode=poll', headers: {} }, pollRes);

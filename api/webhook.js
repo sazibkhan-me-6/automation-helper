@@ -14,6 +14,9 @@ function redactSensitiveHeaders(headers = {}) {
 	const clean = {};
 	for (const [key, val] of Object.entries(headers)) {
 		const lower = key.toLowerCase();
+		if (lower.startsWith('x-vercel-') || lower === 'x-invocation-id' || lower === 'forwarded') {
+			continue;
+		}
 		if (lower === 'authorization' || lower === 'cookie' || lower === 'x-api-key' || lower === 'x-webhook-secret') {
 			const s = String(val || '');
 			clean[key] = s.length > 8 ? `${s.slice(0, 4)}••••${s.slice(-4)}` : '••••';
