@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import proxyHandler from '../api/http-proxy.js';
 import freeAiHandler from '../api/free-ai-agent.js';
 import googleSheetsHandler from '../api/google-sheets.js';
+import webhookHandler from '../api/webhook.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = join(__dirname, '..', 'public');
@@ -22,10 +23,14 @@ const MIME = {
 const server = createServer(async (req, res) => {
 	const urlPath = (req.url || '/').split('?')[0];
 
-	if (urlPath === '/api/http-proxy' || urlPath === '/api/free-ai-agent' || urlPath === '/api/google-sheets') {
+	if (urlPath === '/api/http-proxy' || urlPath === '/api/free-ai-agent' || urlPath === '/api/google-sheets' || urlPath === '/api/webhook' || urlPath.startsWith('/webhook/')) {
 		let raw = '';
 		for await (const chunk of req) raw += chunk;
-		req.body = raw ? JSON.parse(raw) : {};
+		try {
+			req.body = raw ? JSON.parse(raw) : {};
+		} catch {
+			req.body = raw;
+		}
 		const vercelRes = {
 			setHeader: (k, v) => res.setHeader(k, v),
 			status: (code) => {
@@ -40,6 +45,7 @@ const server = createServer(async (req, res) => {
 		};
 		if (urlPath === '/api/free-ai-agent') return freeAiHandler(req, vercelRes);
 		if (urlPath === '/api/google-sheets') return googleSheetsHandler(req, vercelRes);
+		if (urlPath === '/api/webhook' || urlPath.startsWith('/webhook/')) return webhookHandler(req, vercelRes);
 		return proxyHandler(req, vercelRes);
 	}
 

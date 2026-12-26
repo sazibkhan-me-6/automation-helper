@@ -3,6 +3,7 @@
   "outputDirectory": "public",
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/$1" },
-    { "source": "/((?!api/|assets/|js/|styles\\.css|favicon\\.svg).*)", "destination": "/index.html" }
+    { "source": "/webhook/(.*)", "destination": "/api/webhook?path=/webhook/$1" },
+    { "source": "/((?!api/|webhook/|assets/|js/|styles\\.css|favicon\\.svg).*)", "destination": "/index.html" }
   ]
 }

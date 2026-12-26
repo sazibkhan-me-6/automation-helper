@@ -634,12 +634,96 @@ function updateModalPdfDownload(output) {
 	}
 }
 
-async function runSingleNodeById(nodeId) {
+let webhookListenerTimer = null;
+
+function stopWebhookListener() {
+	if (webhookListenerTimer) {
+		clearInterval(webhookListenerTimer);
+		webhookListenerTimer = null;
+	}
+}
+
+function getLiveWebhookUrl(path) {
+	const raw = String(path || '/webhook/incoming-event').trim();
+	const clean = raw.startsWith('/') ? raw : `/${raw}`;
+	const origin = window.location?.origin?.startsWith('http') ? window.location.origin : 'https://automation-helper.vercel.app';
+	if (clean.startsWith('/webhook/')) return `${origin}${clean}`;
+	return `${origin}/api/webhook?path=${encodeURIComponent(clean)}`;
+}
+
+function buildWebhookCurlCommand(node) {
+	const p = node.params || {};
+	const method = (p.method === 'ANY' ? 'POST' : p.method || 'POST').toUpperCase();
+	const url = getLiveWebhookUrl(p.path);
+	let queryObj = {};
+	let headersObj = {};
+	try { queryObj = JSON.parse(p.queryParamsJson || '{}'); } catch { /* ignore */ }
+	try { headersObj = JSON.parse(p.headersJson || '{}'); } catch { /* ignore */ }
+	const qs = new URLSearchParams(queryObj).toString();
+	const fullUrl = qs ? `${url}${url.includes('?') ? '&' : '?'}${qs}` : url;
+	const headerFlags = Object.entries(headersObj).map(([k, v]) => `-H "${k}: ${String(v)}"`);
+	if (p.authType === 'Bearer Token' && p.authToken) {
+		headerFlags.push(`-H "Authorization: Bearer ${p.authToken}"`);
+	} else if (p.authType === 'Header Auth' && p.authToken) {
+		headerFlags.push(`-H "${p.authHeaderName || 'x-webhook-secret'}: ${p.authToken}"`);
+	}
+	if (!headerFlags.some((h) => /content-type/i.test(h))) {
+		headerFlags.unshift('-H "Content-Type: application/json"');
+	}
+	const bodyCompact = (p.sampleBody || '{}').replace(/\s+/g, ' ').trim();
+	const dataFlag = method === 'GET' ? '' : ` -d '${bodyCompact.replace(/'/g, "\\'")}'`;
+	return `curl -X ${method} "${fullUrl}" ${headerFlags.join(' ')}${dataFlag}`;
+}
+
+function renderModalIoMeta(inputData, outputData, def) {
+	const inMeta = $('#modal-input-meta');
+	const outMeta = $('#modal-output-meta');
+	if (inMeta) {
+		const pills = [];
+		if (inputData && typeof inputData === 'object') {
+			if (inputData._method || inputData.method) pills.push(`<span class="ah-io-pill method">${escapeHtml(inputData._method || inputData.method)}</span>`);
+			if (inputData._webhookPath || inputData.params?.path) pills.push(`<span class="ah-io-pill">${escapeHtml(inputData._webhookPath || inputData.params?.path)}</span>`);
+			if (inputData.query && Object.keys(inputData.query).length) pills.push(`<span class="ah-io-pill">Query: ${Object.keys(inputData.query).length}</span>`);
+			if (inputData.headers && Object.keys(inputData.headers).length) pills.push(`<span class="ah-io-pill">Headers: ${Object.keys(inputData.headers).length}</span>`);
+			if (inputData.authVerified !== undefined) {
+				pills.push(`<span class="ah-io-pill ${inputData.authVerified ? 'ok' : ''}">Auth: ${inputData.authVerified ? 'Verified' : 'Failed'}</span>`);
+			}
+		}
+		if (pills.length) {
+			inMeta.innerHTML = pills.join('');
+			inMeta.classList.remove('hidden');
+		} else {
+			inMeta.classList.add('hidden');
+			inMeta.innerHTML = '';
+		}
+	}
+	if (outMeta) {
+		const pills = [];
+		if (outputData && typeof outputData === 'object') {
+			if (outputData._method || outputData.method) pills.push(`<span class="ah-io-pill method">${escapeHtml(outputData._method || outputData.method)}</span>`);
+			if (outputData.statusCode) pills.push(`<span class="ah-io-pill ok">HTTP ${escapeHtml(outputData.statusCode)}</span>`);
+			if (outputData.contentType) pills.push(`<span class="ah-io-pill">${escapeHtml(outputData.contentType)}</span>`);
+			if (outputData._liveEvent) pills.push('<span class="ah-io-pill ok">Live HTTP Event</span>');
+			if (outputData.query && Object.keys(outputData.query).length) pills.push(`<span class="ah-io-pill">Query: ${Object.keys(outputData.query).length}</span>`);
+			if (outputData.headers && Object.keys(outputData.headers).length) pills.push(`<span class="ah-io-pill">Headers: ${Object.keys(outputData.headers).length}</span>`);
+			if (def?.type === 'webhook-trigger' && outputData.requestId) pills.push(`<span class="ah-io-pill">${escapeHtml(outputData.requestId)}</span>`);
+		}
+		if (pills.length) {
+			outMeta.innerHTML = pills.join('');
+			outMeta.classList.remove('hidden');
+		} else {
+			outMeta.classList.add('hidden');
+			outMeta.innerHTML = '';
+		}
+	}
+}
+
+async function runSingleNodeById(nodeId, webhookInput = null) {
 	const wf = currentWorkflow();
 	const node = wf.nodes.find((n) => n.id === nodeId);
 	if (!node) return;
 	const inConn = wf.connections.find((c) => c.to === node.id);
-	const prevOutput = inConn ? state.nodeRunData[inConn.from]?.output || {} : {};
+	const prevOutput = webhookInput || (inConn ? state.nodeRunData[inConn.from]?.output || {} : {});
 	state.nodeRunData[node.id] = { status: 'running' };
 	renderNodes();
 	try {
@@ -648,12 +732,17 @@ async function runSingleNodeById(nodeId) {
 			credentials: state.credentials,
 			googleAccount: state.googleAccount,
 			aiAccount: state.aiAccount,
+			webhookInput,
 		});
 		state.nodeRunData[node.id] = { status: 'success', input: prevOutput, output: res.output, durationMs: res.durationMs };
 		renderNodes();
 		if (state.inspectingNodeId === node.id) {
+			$('#modal-input-json').textContent = prevOutput && Object.keys(prevOutput).length
+				? JSON.stringify(prevOutput, null, 2)
+				: 'No input data yet.\nRun the workflow or previous node first.';
 			$('#modal-output-json').textContent = JSON.stringify(res.output, null, 2);
 			updateModalPdfDownload(res.output);
+			renderModalIoMeta(prevOutput, res.output, getNodeDef(node.type));
 		}
 		toast(`"${node.name}" succeeded in ${res.durationMs}ms`, 'success');
 	} catch (err) {
@@ -663,6 +752,7 @@ async function runSingleNodeById(nodeId) {
 		if (state.inspectingNodeId === node.id) {
 			$('#modal-output-json').textContent = JSON.stringify({ error: msg }, null, 2);
 			updateModalPdfDownload(null);
+			renderModalIoMeta(prevOutput, { error: msg }, getNodeDef(node.type));
 		}
 		toast(`"${node.name}" failed: ${msg}`, 'error');
 	}
@@ -750,7 +840,172 @@ function addNodeToCanvas(def) {
 }
 
 /* ==================== 3-COLUMN NODE INSPECTOR MODAL ==================== */
+function createWebhookInspectorPanel(node) {
+	const panel = document.createElement('div');
+	panel.className = 'ah-webhook-panel';
+	const p = node.params || {};
+
+	if (node.type === 'respond-webhook') {
+		panel.innerHTML = `
+			<div class="ah-webhook-panel-head">
+				<span>↩️ HTTP Webhook Response Preview</span>
+				<span class="ah-pill success">HTTP ${escapeHtml(p.statusCode || '200')}</span>
+			</div>
+			<div style="font-size:11.5px;color:var(--text-secondary);">
+				Content-Type: <code>${escapeHtml(p.contentType || 'application/json')}</code> • Mode: <strong>${escapeHtml(p.respondWith || 'JSON')}</strong>
+			</div>
+			<div class="ah-webhook-actions">
+				<button type="button" class="ah-btn-primary ah-xs-btn btn-preview-wh-resp">▶ Preview Response Output</button>
+			</div>
+		`;
+		panel.querySelector('.btn-preview-wh-resp').addEventListener('click', () => runSingleNodeById(node.id));
+		return panel;
+	}
+
+	const liveUrl = getLiveWebhookUrl(p.path);
+	panel.innerHTML = `
+		<div class="ah-webhook-panel-head">
+			<span>🔗 Live Webhook Endpoint URL</span>
+			<span class="ah-pill neutral wh-listen-status">Ready</span>
+		</div>
+		<div class="ah-webhook-url-box">${escapeHtml(liveUrl)}</div>
+		<div class="ah-webhook-actions">
+			<button type="button" class="ah-btn-secondary ah-xs-btn btn-copy-wh-url">📋 Copy URL</button>
+			<button type="button" class="ah-btn-secondary ah-xs-btn btn-copy-wh-curl">⌨ Copy cURL</button>
+			<button type="button" class="ah-btn-primary ah-xs-btn btn-send-wh-test">⚡ Live HTTP Test</button>
+			<button type="button" class="ah-btn-secondary ah-xs-btn btn-listen-wh-event">👂 Listen Event</button>
+		</div>
+	`;
+
+	const urlBox = panel.querySelector('.ah-webhook-url-box');
+	const statusPill = panel.querySelector('.wh-listen-status');
+	panel._refreshUrl = () => {
+		urlBox.textContent = getLiveWebhookUrl(node.params?.path);
+	};
+
+	panel.querySelector('.btn-copy-wh-url').addEventListener('click', async () => {
+		await navigator.clipboard?.writeText(getLiveWebhookUrl(node.params?.path));
+		toast('Webhook URL copied!', 'success');
+	});
+
+	panel.querySelector('.btn-copy-wh-curl').addEventListener('click', async () => {
+		await navigator.clipboard?.writeText(buildWebhookCurlCommand(node));
+		toast('cURL command copied!', 'success');
+	});
+
+	panel.querySelector('.btn-send-wh-test').addEventListener('click', async () => {
+		const btn = panel.querySelector('.btn-send-wh-test');
+		btn.disabled = true;
+		btn.textContent = 'Sending...';
+		try {
+			const np = node.params || {};
+			const method = (np.method === 'ANY' ? 'POST' : np.method || 'POST').toUpperCase();
+			let queryObj = {};
+			let headersObj = {};
+			let bodyData = {};
+			try { queryObj = JSON.parse(np.queryParamsJson || '{}'); } catch { /* ignore */ }
+			try { headersObj = JSON.parse(np.headersJson || '{}'); } catch { /* ignore */ }
+			try { bodyData = JSON.parse(np.sampleBody || '{}'); } catch { bodyData = { raw: np.sampleBody || '' }; }
+
+			if (np.authType === 'Bearer Token' && np.authToken) {
+				headersObj.Authorization = `Bearer ${np.authToken}`;
+			} else if (np.authType === 'Header Auth' && np.authToken) {
+				headersObj[np.authHeaderName || 'x-webhook-secret'] = np.authToken;
+			}
+			if (!headersObj['Content-Type'] && !headersObj['content-type']) {
+				headersObj['Content-Type'] = 'application/json';
+			}
+
+			const qs = new URLSearchParams({ path: np.path || '/webhook/incoming-event', ...queryObj }).toString();
+			const resp = await fetch(`/api/webhook?${qs}`, {
+				method,
+				headers: headersObj,
+				body: method === 'GET' ? undefined : JSON.stringify(bodyData),
+			});
+			const respJson = await resp.json().catch(() => ({}));
+			if (!resp.ok) {
+				throw new Error(respJson.error || `HTTP ${resp.status}`);
+			}
+			const liveEvent = {
+				requestId: respJson.requestId || `wh_${Date.now().toString(36)}`,
+				method,
+				query: respJson.query || queryObj,
+				headers: respJson.headers || headersObj,
+				body: respJson.body || bodyData,
+				receivedAt: respJson.receivedAt || new Date().toISOString(),
+			};
+			statusPill.className = 'ah-pill success wh-listen-status';
+			statusPill.textContent = `✓ HTTP ${resp.status}`;
+			await runSingleNodeById(node.id, liveEvent);
+		} catch (err) {
+			statusPill.className = 'ah-pill error wh-listen-status';
+			statusPill.textContent = '✕ Error';
+			toast(`Webhook HTTP Test failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+		} finally {
+			btn.disabled = false;
+			btn.textContent = '⚡ Live HTTP Test';
+		}
+	});
+
+	panel.querySelector('.btn-listen-wh-event').addEventListener('click', async () => {
+		const listenBtn = panel.querySelector('.btn-listen-wh-event');
+		if (webhookListenerTimer) {
+			stopWebhookListener();
+			listenBtn.textContent = '👂 Listen Event';
+			statusPill.className = 'ah-pill neutral wh-listen-status';
+			statusPill.textContent = 'Stopped';
+			return;
+		}
+		const np = node.params || {};
+		const whPath = np.path || '/webhook/incoming-event';
+		const startedIso = new Date().toISOString();
+		listenBtn.textContent = '⏹ Stop Listening';
+		statusPill.className = 'ah-pill success wh-listen-status';
+		statusPill.textContent = 'Listening (30s)...';
+
+		await fetch(`/api/webhook?path=${encodeURIComponent(whPath)}&mode=register`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({
+				method: np.method || 'POST',
+				authType: np.authType || 'None',
+				authHeaderName: np.authHeaderName || 'x-webhook-secret',
+				authToken: np.authToken || '',
+			}),
+		}).catch(() => {});
+
+		let ticks = 0;
+		webhookListenerTimer = setInterval(async () => {
+			ticks += 1;
+			if (ticks > 20) {
+				stopWebhookListener();
+				listenBtn.textContent = '👂 Listen Event';
+				statusPill.className = 'ah-pill neutral wh-listen-status';
+				statusPill.textContent = 'Timed out';
+				return;
+			}
+			try {
+				const pollRes = await fetch(`/api/webhook?path=${encodeURIComponent(whPath)}&mode=poll&since=${encodeURIComponent(startedIso)}`);
+				const pollJson = await pollRes.json();
+				if (pollJson.latest) {
+					stopWebhookListener();
+					listenBtn.textContent = '👂 Listen Event';
+					statusPill.className = 'ah-pill success wh-listen-status';
+					statusPill.textContent = '✓ Captured!';
+					await runSingleNodeById(node.id, pollJson.latest);
+					toast('Live incoming webhook captured!', 'success');
+				}
+			} catch {
+				// retry on next tick
+			}
+		}, 1500);
+	});
+
+	return panel;
+}
+
 function openNodeModal(nodeId) {
+	stopWebhookListener();
 	const wf = currentWorkflow();
 	const node = wf.nodes.find((n) => n.id === nodeId);
 	if (!node) return;
@@ -773,9 +1028,15 @@ function openNodeModal(nodeId) {
 		? JSON.stringify(currOutput, null, 2)
 		: 'Click "Test Step" to execute this node and inspect live JSON output.';
 	updateModalPdfDownload(currOutput);
+	renderModalIoMeta(prevOutput, currOutput, def);
 
 	const form = $('#modal-params-form');
 	form.innerHTML = '';
+	let webhookPanel = null;
+	if (def.type === 'webhook-trigger' || def.type === 'respond-webhook') {
+		webhookPanel = createWebhookInspectorPanel(node);
+		form.appendChild(webhookPanel);
+	}
 	const isGoogleNode = def.type === 'google-sheets' || def.type === 'gmail' || def.type.startsWith('int-google');
 	const isAiNode = def.type === 'ai-agent' || def.category === 'AI & Artificial Intelligence';
 	if (isGoogleNode) {
@@ -815,6 +1076,7 @@ function openNodeModal(nodeId) {
 			if (!node.params) node.params = {};
 			node.params[field.key] = inputEl.value;
 			wf.updatedAt = new Date().toISOString();
+			webhookPanel?._refreshUrl?.();
 			saveToStorage();
 		});
 
@@ -826,6 +1088,7 @@ function openNodeModal(nodeId) {
 }
 
 function closeNodeModal() {
+	stopWebhookListener();
 	state.inspectingNodeId = null;
 	$('#node-modal-backdrop').classList.add('hidden');
 	renderNodes();
@@ -850,7 +1113,7 @@ async function executeCurrentWorkflow() {
 	const startedAt = Date.now();
 	let hasError = false;
 
-	const { logs } = await runWorkflow(
+	const { logs, webhookResponse } = await runWorkflow(
 		wf,
 		{
 			onNodeStart(node) {
@@ -884,11 +1147,27 @@ async function executeCurrentWorkflow() {
 		},
 	);
 
+	if (webhookResponse) {
+		const whItem = document.createElement('div');
+		whItem.className = 'ah-exec-log-item ah-exec-webhook-card';
+		whItem.innerHTML = `
+			<div class="ah-exec-log-head">
+				<span>↩️ Webhook HTTP Response (Status ${escapeHtml(webhookResponse.status)})</span>
+				<span style="color:var(--text-muted)">${escapeHtml(webhookResponse.headers?.['Content-Type'] || 'application/json')}</span>
+			</div>
+			<div class="ah-exec-log-json">${escapeHtml(JSON.stringify(webhookResponse, null, 2))}</div>
+		`;
+		$('#exec-drawer-body').appendChild(whItem);
+		$('#exec-drawer-body').scrollTop = $('#exec-drawer-body').scrollHeight;
+	}
+
 	const totalMs = Date.now() - startedAt;
 	$('#exec-status-dot').className = `ah-dot ${hasError ? 'error' : 'success'}`;
 	$('#exec-summary-text').textContent = hasError
 		? `Completed with errors in ${totalMs}ms`
-		: `Succeeded (${logs.length} nodes) in ${totalMs}ms`;
+		: webhookResponse
+			? `Succeeded (${logs.length} nodes • Webhook HTTP ${webhookResponse.status}) in ${totalMs}ms`
+			: `Succeeded (${logs.length} nodes) in ${totalMs}ms`;
 
 	state.executions.unshift({
 		id: uid('exec'),
@@ -2071,6 +2350,16 @@ function setupEvents() {
 		deleteNodeById(id);
 	});
 	$('#btn-test-node').addEventListener('click', () => runSingleNodeById(state.inspectingNodeId));
+	$('#btn-copy-input-json')?.addEventListener('click', async () => {
+		const txt = $('#modal-input-json')?.textContent || '';
+		await navigator.clipboard?.writeText(txt);
+		toast('Input JSON copied!', 'success');
+	});
+	$('#btn-copy-output-json')?.addEventListener('click', async () => {
+		const txt = $('#modal-output-json')?.textContent || '';
+		await navigator.clipboard?.writeText(txt);
+		toast('Output JSON copied!', 'success');
+	});
 
 	// Credentials Modal
 	$('#btn-add-credential').addEventListener('click', () => $('#cred-modal-backdrop').classList.remove('hidden'));

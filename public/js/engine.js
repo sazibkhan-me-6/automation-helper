@@ -25,6 +25,25 @@ export function resolveTemplate(text, data = {}, vars = {}) {
 	});
 }
 
+function resolveJsonTemplate(text, data = {}, vars = {}) {
+	if (typeof text !== 'string') return text;
+	return text.replace(/\{\{\s*(.*?)\s*\}\}/g, (match, expr, offset) => {
+		try {
+			const fn = new Function('$json', '$vars', `return (${expr});`);
+			const result = fn(data, vars);
+			const strVal = result === undefined || result === null ? '' : String(result);
+			// Count unescaped quotes before this placeholder to detect if inside a JSON string literal
+			let inString = false;
+			for (let i = 0; i < offset; i += 1) {
+				if (text[i] === '"' && text[i - 1] !== '\\') inString = !inString;
+			}
+			return inString ? JSON.stringify(strVal).slice(1, -1) : strVal;
+		} catch {
+			return '';
+		}
+	});
+}
+
 async function sha256Hex(message) {
 	const data = new TextEncoder().encode(String(message));
 	const hashBuf = await crypto.subtle.digest('SHA-256', data);
@@ -169,10 +188,71 @@ export async function executeSingleNode(node, inputData = {}, context = {}) {
 			break;
 		}
 		case 'webhook-trigger': {
-			output = safeParseJson(params.sampleBody, { event: 'webhook' });
-			output._webhookPath = params.path || '/webhook/default';
-			output._method = params.method || 'POST';
-			output._timestamp = new Date().toISOString();
+			const incoming = context.webhookInput || null;
+			const configuredMethod = String(params.method || 'POST').toUpperCase();
+			const activeMethod = incoming?.method ? String(incoming.method).toUpperCase() : (configuredMethod === 'ANY' ? 'POST' : configuredMethod);
+			if (incoming && configuredMethod !== 'ANY' && activeMethod !== configuredMethod) {
+				throw new Error(`HTTP Method ${activeMethod} not allowed. Expected ${configuredMethod}.`);
+			}
+
+			const normalizedPath = params.path || '/webhook/incoming-event';
+			const headersObj = incoming?.headers && typeof incoming.headers === 'object'
+				? incoming.headers
+				: safeParseJson(resolveTemplate(params.headersJson || '{}', inputData, vars), { 'content-type': 'application/json' });
+			const queryObj = incoming?.query && typeof incoming.query === 'object'
+				? incoming.query
+				: safeParseJson(resolveTemplate(params.queryParamsJson || '{}', inputData, vars), {});
+			const bodyObj = incoming?.body !== undefined
+				? incoming.body
+				: safeParseJson(resolveTemplate(params.sampleBody || '{}', inputData, vars), { event: 'webhook' });
+
+			const authType = params.authType || 'None';
+			const expectedToken = String(params.authToken || '').trim();
+			let authVerified = true;
+			if (authType !== 'None' && expectedToken) {
+				const lowerHeaders = {};
+				for (const [hk, hv] of Object.entries(headersObj || {})) {
+					lowerHeaders[hk.toLowerCase()] = String(hv ?? '');
+				}
+				if (authType === 'Bearer Token') {
+					const got = (lowerHeaders.authorization || '').replace(/^Bearer\s+/i, '').trim();
+					authVerified = got === expectedToken;
+				} else if (authType === 'Header Auth') {
+					const hName = String(params.authHeaderName || 'x-webhook-secret').trim().toLowerCase();
+					authVerified = (lowerHeaders[hName] || '').trim() === expectedToken;
+				} else if (authType === 'HMAC Signature') {
+					const hName = String(params.authHeaderName || 'x-hub-signature-256').trim().toLowerCase();
+					const got = (lowerHeaders[hName] || '').trim();
+					authVerified = Boolean(got && got.length >= 8);
+				}
+				if (incoming && !authVerified) {
+					throw new Error(`Webhook authentication failed (${authType}) — 401 Unauthorized`);
+				}
+			}
+
+			const origin = typeof window !== 'undefined' && window.location?.origin?.startsWith('http')
+				? window.location.origin
+				: 'https://automation-helper.vercel.app';
+			const webhookUrl = `${origin}/api/webhook?path=${encodeURIComponent(normalizedPath)}`;
+			const flattenedBody = bodyObj && typeof bodyObj === 'object' && !Array.isArray(bodyObj) ? bodyObj : { value: bodyObj };
+
+			output = {
+				...flattenedBody,
+				headers: headersObj,
+				query: queryObj,
+				params: { path: normalizedPath },
+				body: bodyObj,
+				webhookUrl,
+				method: activeMethod,
+				requestId: incoming?.requestId || `wh_${Date.now().toString(36)}`,
+				authType,
+				authVerified,
+				responseMode: params.responseMode || 'Using Respond to Webhook Node',
+				_webhookPath: normalizedPath,
+				_method: activeMethod,
+				_liveEvent: Boolean(incoming),
+				_timestamp: incoming?.receivedAt || new Date().toISOString(),
+			};
 			break;
 		}
 		case 'schedule-trigger': {
@@ -835,9 +915,37 @@ export async function executeSingleNode(node, inputData = {}, context = {}) {
 			break;
 		}
 		case 'respond-webhook': {
+			const respondWith = params.respondWith || 'JSON';
+			const parsedCode = Number(resolveTemplate(String(params.statusCode || '200'), inputData, vars));
+			const statusCode = Number.isFinite(parsedCode) && parsedCode >= 100 && parsedCode <= 599 ? parsedCode : 200;
+			const contentType = params.contentType || (respondWith === 'HTML' ? 'text/html' : respondWith === 'Text' ? 'text/plain' : 'application/json');
+			const responseHeaders = safeParseJson(resolveJsonTemplate(params.responseHeaders || '{}', inputData, vars), {});
+
+			let responseBody;
+			if (respondWith === 'All Incoming Data') {
+				responseBody = { ...inputData };
+			} else if (respondWith === 'Text' || respondWith === 'HTML') {
+				responseBody = resolveTemplate(params.responseBody || '', inputData, vars);
+			} else {
+				const resolvedStr = resolveJsonTemplate(params.responseBody || '{}', inputData, vars);
+				responseBody = safeParseJson(resolvedStr, { text: resolvedStr });
+			}
+
+			const passthrough = params.passthroughInput !== 'false';
+			const httpResponse = {
+				status: statusCode,
+				headers: { 'Content-Type': contentType, ...responseHeaders },
+				body: responseBody,
+			};
 			output = {
-				statusCode: Number(params.statusCode) || 200,
-				responseBody: safeParseJson(resolveTemplate(params.responseBody || '{}', inputData, vars), {}),
+				...(passthrough ? inputData : {}),
+				service: 'Webhook Response',
+				respondWith,
+				statusCode,
+				contentType,
+				responseHeaders,
+				responseBody,
+				httpResponse,
 				respondedAt: new Date().toISOString(),
 			};
 			break;
@@ -1272,10 +1380,11 @@ export async function runWorkflow(workflow, callbacks = {}, context = {}) {
 	}
 
 	const roots = workflow.nodes.filter((n) => (incomingCount.get(n.id) || 0) === 0);
-	const queue = roots.map((n) => ({ nodeId: n.id, input: {} }));
+	const queue = roots.map((n) => ({ nodeId: n.id, input: context.initialInput || {} }));
 	const results = {};
 	const logs = [];
 	const visited = new Set();
+	let webhookResponse = null;
 
 	while (queue.length > 0) {
 		const { nodeId, input } = queue.shift();
@@ -1289,8 +1398,12 @@ export async function runWorkflow(workflow, callbacks = {}, context = {}) {
 		try {
 			const res = await executeSingleNode(node, input, context);
 			results[nodeId] = { input, output: res.output, status: res.skipped ? 'skipped' : 'success', durationMs: res.durationMs };
-			logs.push({ nodeId, nodeName: node.name, status: res.skipped ? 'skipped' : 'success', durationMs: res.durationMs, output: res.output });
+			logs.push({ nodeId, nodeType: node.type, nodeName: node.name, status: res.skipped ? 'skipped' : 'success', durationMs: res.durationMs, output: res.output });
 			onNodeComplete?.(node, res);
+
+			if (node.type === 'respond-webhook' && res.output?.httpResponse) {
+				webhookResponse = res.output.httpResponse;
+			}
 
 			const nextConns = workflow.connections.filter(
 				(c) => c.from === nodeId && (!c.fromPort || c.fromPort === 'main' || c.fromPort === res.branch),
@@ -1302,12 +1415,39 @@ export async function runWorkflow(workflow, callbacks = {}, context = {}) {
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
 			results[nodeId] = { input, output: { error: message }, status: 'error', durationMs: 0 };
-			logs.push({ nodeId, nodeName: node.name, status: 'error', durationMs: 0, output: { error: message } });
+			logs.push({ nodeId, nodeType: node.type, nodeName: node.name, status: 'error', durationMs: 0, output: { error: message } });
 			onNodeError?.(node, message);
 		}
 	}
 
-	return { results, logs };
+	if (!webhookResponse) {
+		const webhookTriggerNode = workflow.nodes.find((n) => n.type === 'webhook-trigger');
+		const triggerLog = webhookTriggerNode ? logs.find((l) => l.nodeId === webhookTriggerNode.id && l.status === 'success') : null;
+		if (triggerLog) {
+			const mode = webhookTriggerNode.params?.responseMode || 'Using Respond to Webhook Node';
+			if (mode === 'Last Node Output' && logs.length > 0) {
+				const lastSuccess = [...logs].reverse().find((l) => l.status === 'success');
+				webhookResponse = {
+					status: 200,
+					headers: { 'Content-Type': 'application/json' },
+					body: lastSuccess ? lastSuccess.output : triggerLog.output,
+				};
+			} else {
+				webhookResponse = {
+					status: 200,
+					headers: { 'Content-Type': 'application/json' },
+					body: {
+						ok: true,
+						message: 'Workflow was started via Webhook',
+						requestId: triggerLog.output?.requestId,
+						webhookPath: triggerLog.output?._webhookPath,
+					},
+				};
+			}
+		}
+	}
+
+	return { results, logs, webhookResponse };
 }
 
 export function normalizeImportedWorkflow(raw) {

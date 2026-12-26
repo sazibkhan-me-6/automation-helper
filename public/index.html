@@ -468,7 +468,11 @@
 			<div class="ah-modal-columns">
 				<!-- Left: Input JSON -->
 				<div class="ah-modal-col">
-					<div class="ah-col-header">INPUT</div>
+					<div class="ah-col-header" style="display:flex;justify-content:space-between;align-items:center;">
+						<span>INPUT</span>
+						<button id="btn-copy-input-json" type="button" class="ah-btn-ghost ah-xs-btn">Copy</button>
+					</div>
+					<div id="modal-input-meta" class="ah-io-meta hidden"></div>
 					<pre id="modal-input-json" class="ah-json-viewer">No input data yet. Execute previous node first.</pre>
 				</div>
 
@@ -482,8 +486,12 @@
 				<div class="ah-modal-col">
 					<div class="ah-col-header" style="display:flex;justify-content:space-between;align-items:center;">
 						<span>OUTPUT</span>
-						<a id="modal-pdf-download" class="ah-btn-primary ah-xs-btn hidden" download="automation-report.pdf">⬇ Download PDF</a>
+						<div style="display:flex;gap:6px;align-items:center;">
+							<button id="btn-copy-output-json" type="button" class="ah-btn-ghost ah-xs-btn">Copy</button>
+							<a id="modal-pdf-download" class="ah-btn-primary ah-xs-btn hidden" download="automation-report.pdf">⬇ Download PDF</a>
+						</div>
 					</div>
+					<div id="modal-output-meta" class="ah-io-meta hidden"></div>
 					<pre id="modal-output-json" class="ah-json-viewer">Click "Test Step" to inspect output.</pre>
 				</div>
 			</div>
